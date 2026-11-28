@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+Urban Sound Collector ("noiserisk" in the UI): a Raspberry Pi edge collector for urban noise plus a FastAPI web dashboard. See `README.md` for the full architecture and `docs/MULTI-PI.md` for multi-device setup. Past feature plans live in `docs/plans/` (historical design notes, not instructions).
+
+## Layout
+
+- `main.py` — collector CLI: ALSA capture → loudness/spectrum/YAMNet (optional CLAP/DASM) → JSONL events.
+- `core/` — pipeline modules (`loudness.py`, `spectrum.py`, `yamnet_preprocess.py`, `classifier_*.py`, `events.py`, `recording_overview.py`, …).
+- `core/report/` — dashboard report aggregation: `aggregate.py` (builds `zone_a/b/c`), `comfort.py` (A–E rating), `lived_experience.py`, `copy.py` (briefing text), `segment.py`, `macros.py`.
+- `web/app.py` — FastAPI server; `web/auth.py` (admin/viewer sessions); `web/templates/index.html` is a single large file holding all HTML, CSS and JS for every page.
+- `config/*.json`, `models/` — label maps, prompts, bundled `yamnet.tflite`. Large CLAP/DASM weights are gitignored (`scripts/download_clap_models.py`).
+- `recordings/`, `logs/`, `.env` — local only, gitignored.
+
+## Run and test
+
+Development happens on Windows (PowerShell); the app runs on a Raspberry Pi.
+
+```powershell
+python -m unittest discover -s tests -v          # all tests
+python -m unittest tests.test_report_lived_experience -v   # one module
+python -m uvicorn web.app:app --host 0.0.0.0 --port 8080   # local web UI (needs .env)
+```
+
+- `pytest` is **not** installed; use `unittest`.
+- PowerShell here does not support `&&`; chain with `;` or run commands separately.
+- `.gitignore` ignores `*.json` except `requirements.txt`, `config/*.json` and a few model files. Whitelist new tracked JSON explicitly.
+- Git warns "CRLF will be replaced by LF"; that is expected (`.gitattributes` enforces LF). Ignore it.
+
+## Deploy (Raspberry Pi)
+
+The web UI runs as systemd unit `urban-sound-web` (uvicorn on :8080), behind a Cloudflare tunnel.
+
+```bash
+cd ~/urban-sound-collector && git pull
+sudo systemctl restart urban-sound-web
+sudo systemctl status urban-sound-web
+sudo journalctl -u urban-sound-web -f
+pgrep -af main.py        # is a recording still running?
+```
+
+Recordings are separate `main.py` processes (`start_new_session=True`, unit uses `KillMode=process`), so restarting or crashing the web UI does **not** stop a recording. Only Stop in the UI or a Pi shutdown does.
+
+Known limitation: opening Inspect on a long, still-running recording re-parses the whole JSONL inside the uvicorn request, which can freeze the site for minutes. Prefer Inspect after Stop; fixing this (parse off the event loop, avoid re-reading a growing file) is a good future task.
+
+## Product and UI conventions
+
+- **Lden is internal only.** `core/report/lived_experience.py` computes EU Lden for scoring, but the UI must never show the word "Lden" or its raw value. The payload may keep `metrics.lden_db` for tests and debugging; the renderer ignores it.
+- **Lived Experience card** (`zone_a.lived_experience`, rendered under the Soundscape briefing): four cards — Sleep, Home office, Baby, WHO guideline. Fixed Dutch glazing assumptions: windows closed −30 dB, open −15 dB (indoor estimates, not measurements). WHO card compares outdoor night (≤45 dBA) and around-the-clock (≤53 dBA) road-traffic limits, showing Measured / WHO limit / Difference with a consistently placed verdict tag. Keep copy short; one sentence per card.
+- Card icons are Material Symbols Outlined (`bedtime`, `laptop_mac`, `crib`, `health_and_safety`), loaded from Google Fonts in `index.html`.
+- **Top 3 disturbances** render at the bottom of "What is making the noise?" (Zone C), below the time-budget charts, not in the executive summary.
+- The comfort A–E scoring (`comfort.py`) is separate from the lived-experience badges; don't merge them.
+- Branding is "noiserisk" with a Beta badge; assets are in `web/static/`.
+- Time zone for reports comes from `SITE_TIMEZONE` (default `Europe/Amsterdam`); day = 07:00–21:59, night = 22:00–06:59 in the time budget, while Lden uses EU periods (day 07–19, evening 19–23, night 23–07).
+
+## Workflow preferences
+
+- When asked to "commit and push", commit to `master` and push to `origin`. Commit messages are short imperative-style sentences ending with a period, with an optional one-line body.
+- Never commit `.env`, recordings, logs, or model weights.
+- After substantive Python changes, run the relevant unittest module before reporting done.

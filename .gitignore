@@ -20,6 +20,7 @@ secrets/
 !requirements.txt
 !config/*.json
 !models/clap/preprocessor_config.json
+!.claude/settings.json
 .env
 
 # Large CLAP ONNX weights + tokenizer (download via scripts/download_clap_models.py)
