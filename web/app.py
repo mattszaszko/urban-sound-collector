@@ -27,6 +27,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from jinja2 import Environment, FileSystemLoader
 
 from core.audio_constants import (
@@ -49,14 +50,17 @@ from core.loudness import DEFAULT_CALIB_OFFSET
 from core.report import DEFAULT_SITE_TIMEZONE, build_dashboard_report
 from core.label_summary import summary_path as label_summary_path
 from core.report.timeutil import resolve_zone, to_local
+from core.overview_cache import (
+    OverviewStore,
+    load_cache as load_overview_cache,
+    overview_path,
+    read_window,
+)
 from core.recording_overview import (
     DEFAULT_LOUD_THRESHOLD_LAFMAX,
     DEFAULT_SERIES_WINDOW_S,
-    build_overview_window_series,
-    build_recording_overview,
     created_at_to_ms,
     slim_event_point,
-    slim_points_from_events,
 )
 from core.yamnet_preprocess import DEFAULT_GATE_SENSITIVITY_DB
 
@@ -304,27 +308,6 @@ def _slim_series_point(event: dict, *, calib_offset: float) -> dict | None:
         calib_offset=calib_offset,
         display_db_offset=float(DISPLAY_DB_OFFSET),
     )
-
-
-def _shift_slim_db_levels(points: list[dict], offset: float) -> list[dict]:
-    """Return slim points with dba/lafmax shifted (raw cache stays unshifted)."""
-    if not offset or not points:
-        return points
-    out: list[dict] = []
-    for p in points:
-        q = dict(p)
-        if q.get("dba") is not None:
-            try:
-                q["dba"] = round(float(q["dba"]) + offset, 1)
-            except (TypeError, ValueError):
-                pass
-        if q.get("lafmax") is not None:
-            try:
-                q["lafmax"] = round(float(q["lafmax"]) + offset, 1)
-            except (TypeError, ValueError):
-                pass
-        out.append(q)
-    return out
 
 
 def _upsert_env_value(key: str, value: str) -> None:
@@ -1311,83 +1294,82 @@ def _safe_recordings_path(filename: str) -> Path | None:
     return path
 
 
-def _iter_jsonl_events(path: Path) -> list[dict]:
-    """Load all JSONL events from ``path`` (skip bad lines)."""
-    events: list[dict] = []
-    try:
-        with path.open(encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    events.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    except OSError:
-        return []
-    return events
+# Inspect overviews are built by streaming the JSONL once and cached next to the
+# recording (``<name>.overview.json``); see core/overview_cache.py.
+# Two build slots so a user's Inspect never waits behind the startup backfill.
+OVERVIEW_STORE = OverviewStore(max_parallel_builds=2)
+# Above this many unparsed bytes the overview is built in a background thread and
+# the browser polls for progress (a first build of a multi-day file takes minutes
+# on a Pi, longer than the Cloudflare tunnel's ~100 s request timeout).
+OVERVIEW_BACKGROUND_BYTES = 20_000_000
+_overview_jobs: set[str] = set()
+_overview_jobs_lock = threading.Lock()
 
 
-# Soft cache of slim overview points keyed by resolved path + mtime (Inspect window series).
-_slim_points_cache: dict[str, tuple[float, list[dict]]] = {}
-_slim_points_cache_lock = threading.Lock()
+def _is_active_recording(path: Path) -> bool:
+    active = _active_output_path()
+    return active is not None and path.resolve() == active
 
 
-def _cached_slim_points(path: Path, *, events: list[dict] | None = None) -> list[dict]:
-    """Return slim chart points for ``path``, caching by mtime."""
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
-        return []
+def _start_overview_job(path: Path) -> None:
     key = str(path.resolve())
-    with _slim_points_cache_lock:
-        hit = _slim_points_cache.get(key)
-        if hit is not None and hit[0] == mtime:
-            return hit[1]
-    src = events if events is not None else _iter_jsonl_events(path)
-    # Cache raw levels; display offset is applied at serve time so Settings changes apply immediately.
-    slim = slim_points_from_events(
-        src,
-        calib_offset=float(DEFAULT_CALIB_OFFSET),
-        display_db_offset=0.0,
-    )
-    with _slim_points_cache_lock:
-        _slim_points_cache[key] = (mtime, slim)
-        # Bound cache size on multi-recording Pis.
-        if len(_slim_points_cache) > 8:
-            oldest = next(iter(_slim_points_cache))
-            if oldest != key:
-                _slim_points_cache.pop(oldest, None)
-    return slim
+    with _overview_jobs_lock:
+        if key in _overview_jobs:
+            return
+        _overview_jobs.add(key)
+
+    def _run() -> None:
+        try:
+            OVERVIEW_STORE.ensure(path, growing=_is_active_recording(path))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[overview] build failed for {path.name}: {exc}", file=sys.stderr)
+        finally:
+            with _overview_jobs_lock:
+                _overview_jobs.discard(key)
+
+    threading.Thread(target=_run, name=f"overview-{path.name}", daemon=True).start()
+
+
+def _overview_building_payload(path: Path) -> dict | None:
+    """If ``path`` needs a long (re)build, start it and return a progress payload."""
+    key = str(path.resolve())
+    with _overview_jobs_lock:
+        running = key in _overview_jobs
+    if not running and OVERVIEW_STORE.pending_bytes(path) <= OVERVIEW_BACKGROUND_BYTES:
+        return None
+    _start_overview_job(path)
+    prog = OVERVIEW_STORE.progress(path) or {}
+    total = prog.get("total_bytes") or path.stat().st_size
+    return {
+        "ok": False,
+        "building": True,
+        "progress": prog.get("fraction", 0.0),
+        "total_bytes": total,
+        "message": "Preparing the overview for this long recording (first time only)…",
+    }
 
 
 def _recording_overview_payload(path: Path, *, loud_threshold: float) -> dict:
     audio_path = sibling_audio_path(path)
     has_audio = audio_path is not None
-    events = _iter_jsonl_events(path)
+    recording_active = _is_active_recording(path)
+    acc = OVERVIEW_STORE.ensure(path, growing=recording_active)
     chunk_seconds = float(CAPTURE_CHUNK_SAMPLES) / float(CAPTURE_SAMPLE_RATE)
     audio_duration_s = None
     if has_audio and audio_path is not None and audio_path.suffix.lower() == ".flac":
-        fallback = len(events) * int(CAPTURE_CHUNK_SAMPLES) if events else None
+        fallback = acc.chunks * int(CAPTURE_CHUNK_SAMPLES) if acc.chunks else None
         ensure_flac_seekable(audio_path, fallback_samples=fallback)
         total = read_flac_total_samples(audio_path)
         if total is not None and total > 0:
             audio_duration_s = float(total) / float(CAPTURE_SAMPLE_RATE)
-    if audio_duration_s is None and has_audio and events:
-        audio_duration_s = float(len(events)) * chunk_seconds
-    active = _active_output_path()
-    recording_active = active is not None and path.resolve() == active
-    # Warm slim cache so the first Inspect window fetch is cheap.
-    _cached_slim_points(path, events=events)
-    return build_recording_overview(
-        events,
+    if audio_duration_s is None and has_audio and acc.chunks:
+        audio_duration_s = float(acc.chunks) * chunk_seconds
+    return acc.payload(
         name=path.name,
         has_wav=has_audio,
         wav_name=audio_path.name if has_audio and audio_path else None,
         recording_active=recording_active,
         loud_threshold=loud_threshold,
-        calib_offset=float(DEFAULT_CALIB_OFFSET),
         display_db_offset=float(DISPLAY_DB_OFFSET),
         audio_duration_s=audio_duration_s,
         audio_chunk_seconds=chunk_seconds,
@@ -1400,11 +1382,13 @@ def _recording_overview_series_payload(
     center_ms: float,
     window_s: float,
 ) -> dict:
-    slim = _shift_slim_db_levels(_cached_slim_points(path), float(DISPLAY_DB_OFFSET))
-    payload = build_overview_window_series(
-        slim,
+    acc = OVERVIEW_STORE.ensure(path, growing=_is_active_recording(path))
+    payload = read_window(
+        path,
+        acc,
         center_ms=center_ms,
         window_s=window_s,
+        display_db_offset=float(DISPLAY_DB_OFFSET),
     )
     payload["display_db_offset"] = float(DISPLAY_DB_OFFSET)
     return payload
@@ -2290,6 +2274,27 @@ def _query_flag(request: Request, name: str, *, default: bool = True) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _repair_flac_if_needed(path: Path) -> None:
+    total = read_flac_total_samples(path)
+    if total is not None and total > 0:
+        return
+    jsonl_sibling = path.with_suffix(".jsonl")
+    fallback = None
+    if jsonl_sibling.is_file():
+        try:
+            cached = load_overview_cache(jsonl_sibling)
+            if cached is not None and cached.processed_offset == jsonl_sibling.stat().st_size:
+                n_lines = cached.chunks
+            else:
+                with jsonl_sibling.open("rb") as f:
+                    n_lines = sum(1 for line in f if line.strip())
+            if n_lines > 0:
+                fallback = int(n_lines) * int(CAPTURE_CHUNK_SAMPLES)
+        except OSError:
+            fallback = None
+    ensure_flac_seekable(path, fallback_samples=fallback)
+
+
 @app.get("/recordings/{filename}")
 async def download_recording(filename: str, request: Request):
     if not is_authenticated(request):
@@ -2303,18 +2308,9 @@ async def download_recording(filename: str, request: Request):
         suffix = path.suffix.lower()
         if suffix == ".flac":
             # Unfinalized FLACs (hard stop) have total_samples=0 and won't seek in browsers.
-            jsonl_sibling = path.with_suffix(".jsonl")
-            fallback = None
-            if jsonl_sibling.is_file():
-                try:
-                    # Cheap line count ≈ event/chunk count for sync repair.
-                    with jsonl_sibling.open("rb") as f:
-                        n_lines = sum(1 for line in f if line.strip())
-                    if n_lines > 0:
-                        fallback = int(n_lines) * int(CAPTURE_CHUNK_SAMPLES)
-                except OSError:
-                    fallback = None
-            ensure_flac_seekable(path, fallback_samples=fallback)
+            # Every seek re-requests the file, so only do repair work when the header
+            # actually lacks a length (and never on the event loop).
+            await run_in_threadpool(_repair_flac_if_needed, path)
             media = "audio/flac"
         elif suffix == ".wav":
             media = "audio/wav"
@@ -2381,7 +2377,11 @@ async def api_recording_overview(filename: str, request: Request):
     except (TypeError, ValueError):
         thr = DEFAULT_LOUD_THRESHOLD_LAFMAX
     thr = max(50.0, min(80.0, thr))
-    return JSONResponse(_recording_overview_payload(path, loud_threshold=thr))
+    building = await run_in_threadpool(_overview_building_payload, path)
+    if building is not None:
+        return JSONResponse(building)
+    payload = await run_in_threadpool(_recording_overview_payload, path, loud_threshold=thr)
+    return JSONResponse(payload)
 
 
 @app.get("/api/recordings/{filename}/overview/series")
@@ -2418,7 +2418,11 @@ async def api_recording_overview_series(filename: str, request: Request):
             status_code=400,
         )
 
-    payload = _recording_overview_series_payload(
+    building = await run_in_threadpool(_overview_building_payload, path)
+    if building is not None:
+        return JSONResponse(building)
+    payload = await run_in_threadpool(
+        _recording_overview_series_payload,
         path,
         center_ms=center_ms,
         window_s=window_s,
@@ -2557,7 +2561,9 @@ def _delete_recording_by_name(filename: str) -> dict[str, str]:
         path.with_suffix(".flac"),
         path.with_suffix(".wav"),
         label_summary_path(path),
+        overview_path(path),
     ]
+    OVERVIEW_STORE.forget(path)
     try:
         path.unlink()
         deleted: set[Path] = set()
@@ -2715,7 +2721,11 @@ def _yamnet_catalog_rows() -> list[dict]:
 
 @app.on_event("startup")
 async def _start_label_summary_backfill() -> None:
-    start_label_backfill(RECORDINGS_DIR, active_path=_active_output_path)
+    start_label_backfill(
+        RECORDINGS_DIR,
+        active_path=_active_output_path,
+        overview_store=OVERVIEW_STORE,
+    )
 
 
 @app.get("/api/labels")

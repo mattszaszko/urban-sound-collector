@@ -5512,6 +5512,8 @@ function tickOverviewAudioSync() {
   overviewRaf = requestAnimationFrame(tickOverviewAudioSync);
 }
 
+let overviewBuildPollTimer = 0;
+
 async function loadRecordingOverview(name, { loudThreshold } = {}) {
   if (!recordingOverviewEl) return;
   overviewSelectedName = name;
@@ -5522,6 +5524,17 @@ async function loadRecordingOverview(name, { loudThreshold } = {}) {
   const { ok, data } = await apiFetch(
     `/api/recordings/${encodeURIComponent(name)}/overview?loud_threshold=${encodeURIComponent(thr)}`
   );
+  if (ok && data && data.building) {
+    // Long recording seen for the first time: the server builds its overview in the
+    // background (minutes on a Pi). Poll until it's ready.
+    const pct = Math.round(100 * (Number(data.progress) || 0));
+    setInlineStatus(ovStatus, `${data.message || 'Preparing overview…'} ${pct}%`);
+    clearTimeout(overviewBuildPollTimer);
+    overviewBuildPollTimer = setTimeout(() => {
+      if (overviewSelectedName === name) loadRecordingOverview(name, { loudThreshold });
+    }, 2500);
+    return;
+  }
   if (!ok || !data || !data.ok) {
     setInlineStatus(ovStatus, (data && data.error) || 'Failed to load overview', 'err');
     return;

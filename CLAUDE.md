@@ -41,7 +41,7 @@ pgrep -af main.py        # is a recording still running?
 
 Recordings are separate `main.py` processes (`start_new_session=True`, unit uses `KillMode=process`), so restarting or crashing the web UI does **not** stop a recording. Only Stop in the UI or a Pi shutdown does.
 
-Known limitation: opening Inspect on a long, still-running recording re-parses the whole JSONL inside the uvicorn request, which can freeze the site for minutes. Prefer Inspect after Stop; fixing this (parse off the event loop, avoid re-reading a growing file) is a good future task.
+Inspect never loads a whole recording: `core/overview_cache.py` streams the JSONL once into `<name>.overview.json` (stats, histograms, ≤ 3,000 chart points, a byte-offset index) and afterwards only reads appended lines or the ~2-minute window being viewed. First builds over 20 MB run in a background thread while the page polls for progress; the startup backfill pre-builds caches for older recordings. Keep heavy file work out of `async` handlers (use `run_in_threadpool`).
 
 ## Product and UI conventions
 

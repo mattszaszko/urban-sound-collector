@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core.label_summary import (
+    LabelSummary,
     combine_summaries,
     ensure_summary,
     passing_count,
     read_summary,
+    summary_is_current,
 )
 from core.report.label_settings import (
     IGNORE,
@@ -40,17 +42,43 @@ def backfill_status() -> dict[str, Any]:
         return dict(_backfill_state)
 
 
+def _prepare_recording(path: Path, overview_store: Any | None) -> None:
+    """Bring label summary and (optionally) Inspect overview up to date in one pass."""
+    need_summary = not summary_is_current(path)
+    if overview_store is None:
+        if need_summary:
+            ensure_summary(path)
+        return
+    summary = LabelSummary() if need_summary else None
+
+    def _extra_factory(acc: Any):
+        # Share the overview's read only when it starts from byte 0 (full pass).
+        if summary is not None and acc.processed_offset == 0:
+            return summary.add_event
+        return None
+
+    acc = overview_store.ensure(path, extra_factory=_extra_factory)
+    if summary is not None:
+        if summary.total and acc.processed_offset == path.stat().st_size:
+            summary.write(path, source_size=acc.processed_offset)
+        else:
+            ensure_summary(path)
+
+
 def start_backfill(
     recordings_dir: Path,
     *,
     active_path: Callable[[], Path | None],
+    overview_store: Any | None = None,
     pause_s: float = 0.05,
 ) -> None:
-    """Build missing/stale ``.labels.json`` summaries one file at a time.
+    """Build missing/stale per-recording caches one file at a time.
 
-    Runs in a daemon thread so no web request ever parses a whole recording.
-    The recording currently being written is skipped; the collector keeps its
-    own summary up to date.
+    Label summaries (``.labels.json``) and, when ``overview_store`` is given,
+    Inspect overviews (``.overview.json``) are built in a single read of each
+    file. Runs in a daemon thread so no web request ever parses a whole
+    recording. The recording currently being written is skipped; the collector
+    keeps its own label summary up to date and Inspect catches up on demand.
     """
     with _backfill_lock:
         if _backfill_state["running"]:
@@ -66,7 +94,7 @@ def start_backfill(
                 try:
                     active = active_path()
                     if active is None or path.resolve() != active:
-                        ensure_summary(path)
+                        _prepare_recording(path, overview_store)
                 except Exception as exc:  # noqa: BLE001 — keep going on bad files
                     logger.warning("Label summary failed for %s: %s", path.name, exc)
                     with _backfill_lock:

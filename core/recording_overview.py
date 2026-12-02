@@ -382,23 +382,28 @@ def downsample_points(points: list[dict], max_points: int = CHART_MAX_POINTS) ->
         bucket = points[start:end]
         if not bucket:
             continue
-        best = bucket[0]
-        best_dba = best.get("dba")
-        best_laf = best.get("lafmax")
-        for p in bucket[1:]:
-            dba = p.get("dba")
-            laf = p.get("lafmax")
-            if dba is not None and (best_dba is None or dba > best_dba):
-                best = p
-                best_dba = dba
-                best_laf = laf
-            elif laf is not None and (best_laf is None or laf > (best_laf or -1e9)):
-                # Prefer louder LAFmax when dBA tie/missing
-                if best_dba is None or dba == best_dba:
-                    best = p
-                    best_laf = laf
-        out.append(best)
+        out.append(loudest_point(bucket))
     return out
+
+
+def loudest_point(bucket: list[dict]) -> dict:
+    """Representative point of a bucket: max dBA, LAFmax as tie-breaker."""
+    best = bucket[0]
+    best_dba = best.get("dba")
+    best_laf = best.get("lafmax")
+    for p in bucket[1:]:
+        dba = p.get("dba")
+        laf = p.get("lafmax")
+        if dba is not None and (best_dba is None or dba > best_dba):
+            best = p
+            best_dba = dba
+            best_laf = laf
+        elif laf is not None and (best_laf is None or laf > (best_laf or -1e9)):
+            # Prefer louder LAFmax when dBA tie/missing
+            if best_dba is None or dba == best_dba:
+                best = p
+                best_laf = laf
+    return best
 
 
 def created_at_to_ms(created_at: object) -> float | None:
@@ -488,199 +493,24 @@ def build_recording_overview(
     audio_duration_s: float | None = None,
     audio_chunk_seconds: float | None = None,
 ) -> dict[str, Any]:
-    """Build overview payload from in-memory events (spectrum ignored)."""
-    points_full: list[dict] = []
-    dbas: list[float] = []
-    lafmaxes: list[float] = []
-    gate_open_n = 0
-    gated_n = 0
-    yamnet_counts: Counter[str] = Counter()
-    clap_counts: Counter[str] = Counter()
-    clap_triggered = 0
-    dasm_counts: Counter[str] = Counter()
-    dasm_triggered = 0
-    saw_clap = False
-    saw_dasm = False
-    device_id = None
-    recording_id = None
+    """Build overview payload from in-memory events (spectrum ignored).
 
+    Thin wrapper over the streaming ``OverviewAccumulator`` so in-memory and
+    cached (Inspect) overviews are computed identically.
+    """
+    from core.overview_cache import OverviewAccumulator
+
+    acc = OverviewAccumulator(calib_offset=calib_offset)
     for event in events:
-        slim = slim_event_point(
-            event,
-            calib_offset=calib_offset,
-            display_db_offset=display_db_offset,
-        )
-        if slim is None:
-            continue
-        points_full.append(slim)
-        if device_id is None and isinstance(event.get("device_id"), str):
-            device_id = event["device_id"]
-        if recording_id is None:
-            recording_id = event_recording_id(event)
-        if slim["dba"] is not None:
-            dbas.append(float(slim["dba"]))
-        if slim["lafmax"] is not None:
-            lafmaxes.append(float(slim["lafmax"]))
-        if slim["gated"]:
-            gated_n += 1
-        elif slim["gate_open"]:
-            gate_open_n += 1
-        label = slim.get("yamnet")
-        if label and label != "gated" and not slim["gated"]:
-            yamnet_counts[label] += 1
-        if slim.get("clap_status"):
-            saw_clap = True
-        if slim.get("dasm_status"):
-            saw_dasm = True
-        if slim.get("clap_status") == "triggered":
-            clap_triggered += 1
-            clap_lab = slim.get("clap")
-            if clap_lab:
-                clap_counts[clap_lab] += 1
-        if slim.get("dasm_status") == "triggered":
-            dasm_triggered += 1
-            multi = slim.get("dasm_labels")
-            counted = False
-            if isinstance(multi, list) and multi:
-                for item in multi:
-                    if not isinstance(item, dict):
-                        continue
-                    lab = item.get("label")
-                    if isinstance(lab, str) and lab:
-                        dasm_counts[lab] += 1
-                        counted = True
-            if not counted:
-                dasm_lab = slim.get("dasm")
-                if isinstance(dasm_lab, str) and dasm_lab:
-                    dasm_counts[dasm_lab] += 1
-
-    chunks = len(points_full)
-    started_at = points_full[0]["t"] if points_full else None
-    ended_at = points_full[-1]["t"] if points_full else None
-    duration_s = 0
-    if chunks >= 2:
-        # Prefer timestamp delta when parseable; else ~0.975 s/chunk.
-        try:
-            def _parse(t: str) -> datetime:
-                raw = t[:-1] + "+00:00" if t.endswith("Z") else t
-                dt = datetime.fromisoformat(raw)
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-                return dt
-
-            duration_s = max(
-                0,
-                int((_parse(ended_at) - _parse(started_at)).total_seconds()),
-            )
-        except Exception:  # noqa: BLE001
-            duration_s = int(round((chunks - 1) * 0.975))
-    elif chunks == 1:
-        duration_s = 1
-
-    dba_sorted = sorted(dbas)
-    loud_n, loud_pct = loud_disturbance_stats(lafmaxes, threshold=loud_threshold)
-
-    def _top(counter: Counter[str], n: int = 8) -> list[dict[str, Any]]:
-        return [{"label": k, "count": int(v)} for k, v in counter.most_common(n)]
-
-    points_chart = downsample_points(points_full)
-    points_full_flag = len(points_chart) == len(points_full)
-
-    if saw_dasm and not saw_clap:
-        heavy_ml = "dasm"
-    elif saw_clap and not saw_dasm:
-        heavy_ml = "clap"
-    elif saw_dasm and saw_clap:
-        heavy_ml = "dasm"
-    else:
-        heavy_ml = "off"
-
-    return {
-        "ok": True,
-        "name": name,
-        "has_wav": bool(has_wav),
-        "wav_name": wav_name if has_wav else None,
-        "recording_active": bool(recording_active),
-        "calib_offset": float(calib_offset),
-        "display_db_offset": float(display_db_offset),
-        "heavy_ml": heavy_ml,
-        "summary": {
-            "device_id": device_id,
-            "recording_id": recording_id,
-            "started_at": started_at,
-            "ended_at": ended_at,
-            "duration_s": duration_s,
-            "chunks": chunks,
-            "heavy_ml": heavy_ml,
-            "loudness": {
-                "dba_mean": round(sum(dbas) / len(dbas), 1) if dbas else None,
-                "dba_median": (
-                    round(percentile_nearest(dba_sorted, 50) or 0.0, 1)
-                    if dba_sorted
-                    else None
-                ),
-                # Noise monitoring: L10 = level exceeded 10% of time (louder).
-                "dba_l10": (
-                    round(percentile_nearest(dba_sorted, 90) or 0.0, 1)
-                    if dba_sorted
-                    else None
-                ),
-                "dba_l50": (
-                    round(percentile_nearest(dba_sorted, 50) or 0.0, 1)
-                    if dba_sorted
-                    else None
-                ),
-                "dba_l90": (
-                    round(percentile_nearest(dba_sorted, 10) or 0.0, 1)
-                    if dba_sorted
-                    else None
-                ),
-                "lafmax_mean": (
-                    round(sum(lafmaxes) / len(lafmaxes), 1) if lafmaxes else None
-                ),
-                "lafmax_max": round(max(lafmaxes), 1) if lafmaxes else None,
-            },
-            "disturbances": {
-                "threshold_lafmax_db": float(loud_threshold),
-                "loud_chunks": loud_n,
-                "loud_pct": loud_pct,
-                "gate_open_pct": (
-                    round(100.0 * gate_open_n / chunks, 1) if chunks else 0.0
-                ),
-                "gated_pct": round(100.0 * gated_n / chunks, 1) if chunks else 0.0,
-            },
-            "yamnet": {
-                "classified_chunks": sum(yamnet_counts.values()),
-                "gated_chunks": gated_n,
-                "top_labels": _top(yamnet_counts),
-            },
-            "clap": {
-                "triggered": clap_triggered,
-                "top_labels": _top(clap_counts),
-            },
-            "dasm": {
-                "triggered": dasm_triggered,
-                "top_labels": _top(dasm_counts),
-            },
-        },
-        # Coarse series for the scrubber only; Inspect chart loads a dense window via /overview/series.
-        "points": points_chart,
-        "points_full": points_full_flag,
-        "yamnet_spans": yamnet_label_spans(points_chart),
-        "yamnet_markers": yamnet_change_markers(points_chart),
-        "clap_markers": clap_triggered_markers(points_chart),
-        "dasm_markers": dasm_triggered_markers(points_chart),
-        "scrub_points": points_chart,
-        "series_window_s": DEFAULT_SERIES_WINDOW_S,
-        # Sibling audio is one capture chunk per JSONL event (uniform timeline).
-        "audio_chunk_seconds": (
-            float(audio_chunk_seconds)
-            if audio_chunk_seconds is not None and float(audio_chunk_seconds) > 0
-            else 0.975
-        ),
-        "audio_duration_s": (
-            float(audio_duration_s)
-            if audio_duration_s is not None and float(audio_duration_s) > 0
-            else (float(chunks) * 0.975 if has_wav and chunks else None)
-        ),
-    }
+        if isinstance(event, dict):
+            acc.add_event(event)
+    return acc.payload(
+        name=name,
+        has_wav=has_wav,
+        wav_name=wav_name,
+        recording_active=recording_active,
+        loud_threshold=loud_threshold,
+        display_db_offset=display_db_offset,
+        audio_duration_s=audio_duration_s,
+        audio_chunk_seconds=audio_chunk_seconds,
+    )
