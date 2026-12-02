@@ -21,6 +21,7 @@ python -m unittest discover -s tests -v          # all tests
 python -m unittest tests.test_report_lived_experience -v   # one module
 python -m uvicorn web.app:app --host 0.0.0.0 --port 8080   # local web UI (needs .env)
 python scripts/check_template_js.py              # syntax-check the JS inside index.html
+python -m ruff check .                           # lint (config in ruff.toml; CI runs it)
 ```
 
 - Dependencies are pinned to exact versions taken from the Pis (Python 3.12+; pinned scipy has no 3.11 wheels, so a fresh install on this PC's Python 3.11 won't resolve). Bump deliberately, run the tests, then `scripts/update.sh` installs changed requirements on each Pi.
@@ -79,3 +80,6 @@ Inspect never loads a whole recording: `core/overview_cache.py` streams the JSON
 - When asked to "commit and push", commit to `master` and push to `origin`. Commit messages are short imperative-style sentences ending with a period, with an optional one-line body.
 - Never commit `.env`, recordings, logs, or model weights.
 - After substantive Python changes, run the relevant unittest module before reporting done.
+- Parse recording lines with `core.jsonfast.loads` (orjson, ~2x faster, stdlib fallback), not `json.loads`.
+- The collector flushes every JSONL line but `fsync`s at most every 5 s (`USC_FSYNC_INTERVAL_S`, 0 = every line) to spare the SD card.
+- App startup lives in the FastAPI `lifespan` in `web/app.py` (no `@app.on_event`); use `logging`, not `print`.

@@ -6,6 +6,7 @@ python-multipart==0.0.32
 psutil==7.2.2
 python-dotenv==1.2.3
 itsdangerous==2.2.0
+orjson==3.13.0
 # CLAP rebuild from the Prompts tab (same as collector requirements.txt)
 onnxruntime==1.30.0
 tokenizers==0.23.2

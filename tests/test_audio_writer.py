@@ -14,7 +14,6 @@ from core.audio_writer import (
     ensure_flac_seekable,
     normalize_audio_format,
     open_audio_writer,
-    patch_flac_total_samples,
     read_flac_total_samples,
     sibling_audio_path,
 )

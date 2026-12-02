@@ -1,0 +1,14 @@
+# Lint config (run: python -m ruff check .). CI runs it on every push.
+target-version = "py311"
+extend-exclude = ["scripts/dasm_spike"]   # one-off research scripts
+
+[lint]
+# pycodestyle errors/warnings, pyflakes, bugbear, import sorting.
+select = ["E", "W", "F", "B", "I"]
+ignore = [
+    "E501",  # long lines: leave to a formatter later
+    "E402",  # web/app.py loads .env before some imports on purpose
+]
+
+[lint.isort]
+known-first-party = ["core", "web", "main"]

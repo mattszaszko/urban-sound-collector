@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterator
-from pathlib import Path
 import json
+from pathlib import Path
+from typing import Any, Iterator
+
+from core.jsonfast import loads as fast_json_loads
 
 
 def filter_event_for_export(
@@ -38,7 +40,7 @@ def iter_filtered_jsonl(
             if passthrough:
                 yield line + "\n"
                 continue
-            event = json.loads(line)
+            event = fast_json_loads(line)
             filtered = filter_event_for_export(
                 event,
                 include_spectrum=include_spectrum,

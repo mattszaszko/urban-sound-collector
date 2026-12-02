@@ -29,7 +29,9 @@ def _load_interpreter(model_path: Path):
             from ai_edge_litert.interpreter import Interpreter  # type: ignore
         except ImportError:
             try:
-                from tensorflow.lite.python.interpreter import Interpreter  # type: ignore
+                from tensorflow.lite.python.interpreter import (
+                    Interpreter,  # type: ignore
+                )
             except ImportError as exc:
                 raise RuntimeError(
                     "No TFLite interpreter found. On Raspberry Pi install "

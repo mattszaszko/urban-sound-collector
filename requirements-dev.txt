@@ -1,2 +1,3 @@
 # Development / CI only (not needed on the Pi).
 httpx>=0.27.0   # FastAPI TestClient for web route tests
+ruff==0.14.6    # lint (python -m ruff check .)

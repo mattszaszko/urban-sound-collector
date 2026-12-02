@@ -279,9 +279,10 @@ arecord -l
 
 ## Durability (crash / power loss)
 
-JSONL is **append + flush + fsync** after every chunk (~1 Hz), so completed
-events survive a process crash or power cut. At most the in-progress chunk is
-lost.
+JSONL is **appended and flushed** after every chunk (~1 Hz), so a crash of the
+collector loses nothing. It is forced to the SD card (`fsync`) at most every
+5 s to limit card wear, so a power cut can lose up to the last ~5 s. Set
+`USC_FSYNC_INTERVAL_S=0` in `.env` to force every line (old behaviour).
 
 Status/errors go to a **new file per recording** under `logs/` (not `/tmp`, never
 overwritten):
@@ -593,9 +594,10 @@ Full guide: **[docs/MULTI-PI.md](docs/MULTI-PI.md)**
 
 ## Crash durability
 
-JSONL output uses **append + flush + `fsync`** after every chunk (~1 Hz), so
-completed events survive a process crash or power cut. At most the current
-~1 s chunk in progress is lost.
+JSONL is **appended and flushed** after every chunk (~1 Hz), so a crash of the
+collector loses nothing. It is forced to the SD card (`fsync`) at most every
+5 s to limit card wear, so a power cut can lose up to the last ~5 s. Set
+`USC_FSYNC_INTERVAL_S=0` in `.env` to force every line (old behaviour).
 
 Logs go to `logs/<device>_<recording_id>.log` — one file per recording, never overwritten,
 not in `/tmp`. A heartbeat line is written every ~60 chunks (~1 min) so you

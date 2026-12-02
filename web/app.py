@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Iterator
@@ -27,8 +29,8 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 from jinja2 import Environment, FileSystemLoader
+from starlette.concurrency import run_in_threadpool
 
 from core.audio_constants import (
     CAPTURE_CHUNK_SAMPLES,
@@ -46,15 +48,16 @@ from core.capture_alsa import CaptureDeviceError, check_capture_device_available
 from core.events import event_recording_id
 from core.export_filter import export_filename, iter_filtered_jsonl
 from core.host_identity import default_device_id, hostname
-from core.loudness import DEFAULT_CALIB_OFFSET
-from core.report import DEFAULT_SITE_TIMEZONE, build_dashboard_report
+from core.jsonfast import loads as fast_json_loads
 from core.label_summary import summary_path as label_summary_path
-from core.report.timeutil import resolve_zone, to_local
+from core.loudness import DEFAULT_CALIB_OFFSET
 from core.overview_cache import (
     OverviewStore,
-    load_cache as load_overview_cache,
     overview_path,
     read_window,
+)
+from core.overview_cache import (
+    load_cache as load_overview_cache,
 )
 from core.recording_overview import (
     DEFAULT_LOUD_THRESHOLD_LAFMAX,
@@ -62,6 +65,8 @@ from core.recording_overview import (
     created_at_to_ms,
     slim_event_point,
 )
+from core.report import DEFAULT_SITE_TIMEZONE, build_dashboard_report
+from core.report.timeutil import resolve_zone, to_local
 from core.yamnet_preprocess import DEFAULT_GATE_SENSITIVITY_DB
 
 load_dotenv(Path(__file__).parent.parent / ".env")
@@ -144,25 +149,42 @@ from web.auth import (  # noqa: E402  (after env setup)
     SESSION_MAX_AGE,
     check_startup_secrets,
     client_ip,
-    request_is_https,
     get_role,
     is_admin,
     is_authenticated,
     login_page,
     make_session_cookie,
+    request_is_https,
     verify_login,
     verify_viewer_share_token,
 )
 from web.labels import (  # noqa: E402
     labels_payload,
     save_labels,
+)
+from web.labels import (
     start_backfill as start_label_backfill,
 )
 
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
-app = FastAPI(title="noiserisk")
+logger = logging.getLogger("noiserisk.web")
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Startup: refuse default secrets, then start the background cache builder."""
+    check_startup_secrets()
+    start_label_backfill(
+        RECORDINGS_DIR,
+        active_path=_active_output_path,
+        overview_store=OVERVIEW_STORE,
+    )
+    yield
+
+
+app = FastAPI(title="noiserisk", lifespan=_lifespan)
 _WEB_DIR = Path(__file__).resolve().parent
 _STATIC_DIR = _WEB_DIR / "static"
 _jinja_env = Environment(
@@ -285,7 +307,7 @@ def _tail_jsonl_events(path: Path, max_lines: int = 320) -> list[dict]:
     events: list[dict] = []
     for ln in lines:
         try:
-            events.append(json.loads(ln))
+            events.append(fast_json_loads(ln))
         except json.JSONDecodeError:
             continue
     return events
@@ -481,7 +503,7 @@ def _detect_heavy_ml_in_jsonl(
                     continue
                 nlines += 1
                 try:
-                    event = json.loads(raw)
+                    event = fast_json_loads(raw)
                 except json.JSONDecodeError:
                     continue
                 if not isinstance(event, dict):
@@ -1327,7 +1349,7 @@ def _start_overview_job(path: Path) -> None:
         try:
             OVERVIEW_STORE.ensure(path, growing=_is_active_recording(path))
         except Exception as exc:  # noqa: BLE001
-            print(f"[overview] build failed for {path.name}: {exc}", file=sys.stderr)
+            logger.warning("Overview build failed for %s: %s", path.name, exc)
         finally:
             with _overview_jobs_lock:
                 _overview_jobs.discard(key)
@@ -1450,7 +1472,7 @@ def _stream_report_events(
             if not text:
                 continue
             try:
-                raw = json.loads(text)
+                raw = fast_json_loads(text)
             except ValueError:
                 continue
             if isinstance(raw, dict):
@@ -2796,20 +2818,6 @@ def _yamnet_catalog_rows() -> list[dict]:
     return [r for r in (data.get("labels") or []) if isinstance(r, dict)]
 
 
-@app.on_event("startup")
-async def _refuse_default_secrets() -> None:
-    check_startup_secrets()
-
-
-@app.on_event("startup")
-async def _start_label_summary_backfill() -> None:
-    start_label_backfill(
-        RECORDINGS_DIR,
-        active_path=_active_output_path,
-        overview_store=OVERVIEW_STORE,
-    )
-
-
 @app.get("/api/labels")
 async def api_labels_get(request: Request):
     denied = _require_auth_json(request)
@@ -2841,8 +2849,8 @@ async def api_clap_prompts_get(request: Request):
     denied = _require_auth_json(request)
     if denied:
         return denied
-    from core.clap_prompts import embedding_sync_status, load_prompt_pairs
     from core.clap_onnx import onnx_ready_status
+    from core.clap_prompts import embedding_sync_status, load_prompt_pairs
 
     pairs = load_prompt_pairs(CLAP_PROMPTS_PATH) if CLAP_PROMPTS_PATH.exists() else []
     sync = embedding_sync_status(pairs, prompts_path=CLAP_PROMPTS_PATH)

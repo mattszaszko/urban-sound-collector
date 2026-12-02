@@ -111,7 +111,6 @@ def pad_or_truncate(
 ) -> tuple[np.ndarray, bool]:
     """Fit mono float waveform to max_samples. Returns (wave, is_longer)."""
     mono = np.asarray(waveform, dtype=np.float32).reshape(-1)
-    is_longer = bool(mono.size > max_samples)
     if mono.size == max_samples:
         return mono, False
     if mono.size > max_samples:

@@ -14,6 +14,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
+from core.jsonfast import loads as fast_json_loads
+
 SUMMARY_VERSION = 1
 CONF_BINS = 20  # 0.05-wide confidence buckets
 SUFFIX = ".labels.json"
@@ -89,7 +91,7 @@ def summarize_jsonl(jsonl_path: Path) -> LabelSummary:
             if not line:
                 continue
             try:
-                summary.add_event(json.loads(line))
+                summary.add_event(fast_json_loads(line))
             except ValueError:
                 continue
     return summary

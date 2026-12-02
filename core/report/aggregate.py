@@ -8,8 +8,8 @@ from typing import Any
 
 from core.audio_constants import YAMNET_CHUNK_DURATION_SECONDS
 from core.recording_overview import percentile_nearest
-from core.report.copy import build_takeaway
 from core.report.comfort import build_comfort_rating
+from core.report.copy import build_takeaway
 from core.report.lived_experience import build_lived_experience
 from core.report.macros import label_to_macro
 from core.report.periods import (
@@ -22,15 +22,15 @@ from core.report.periods import (
     period_for_hour,
 )
 from core.report.segment import (
-    AcousticChunk,
-    AcousticEvent,
-    energetic_leq,
-    prepare_chunks,
     DEFAULT_MAX_EVENT_CHUNKS,
     DEFAULT_ROLLING_OFFSET_DB,
     DEFAULT_ROLLING_WINDOW_S,
     DEFAULT_SPLIT_DIP_DB,
     DEFAULT_THRESHOLD_MODE,
+    AcousticChunk,
+    AcousticEvent,
+    energetic_leq,
+    prepare_chunks,
     relabel_rules,
     segment_acoustic_events,
 )

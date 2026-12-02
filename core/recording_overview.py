@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import bisect
-from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
 
-from core.events import event_recording_id
 from core.loudness import DEFAULT_CALIB_OFFSET
 
 # Target chart points when downsampling long recordings.
@@ -463,7 +461,7 @@ def build_overview_window_series(
     end_i = bisect.bisect_right(keys, hi)
     filtered = [
         p
-        for p, ms in zip(slim_points[start_i:end_i], keys[start_i:end_i])
+        for p, ms in zip(slim_points[start_i:end_i], keys[start_i:end_i], strict=True)
         if ms != float("inf") and lo <= ms <= hi
     ]
 

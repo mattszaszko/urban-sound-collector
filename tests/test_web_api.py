@@ -1,0 +1,179 @@
+"""Route-level tests for the web API: roles, reports, Inspect, labels, delete."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import time
+import unittest
+import warnings
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        from fastapi.testclient import TestClient
+    HAVE_CLIENT = True
+except Exception:  # noqa: BLE001
+    HAVE_CLIENT = False
+
+ADMIN_PW = "admin-test-password"
+VIEWER_PW = "viewer-test-password"
+
+
+def _recording(path: Path, n: int = 600) -> None:
+    t0 = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    with path.open("w", encoding="utf-8") as f:
+        for i in range(n):
+            dba = 70.0 if i % 60 < 8 else 50.0
+            f.write(
+                json.dumps(
+                    {
+                        "device_id": "pi-test",
+                        "created_at": (t0 + timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                        "dBA_spl": dba,
+                        "LAFmax_dB": dba + 2,
+                        "top_label": "Vehicle",
+                        "top_confidence": 0.6,
+                        "yamnet_preprocess": {"gated": False},
+                    }
+                )
+                + "\n"
+            )
+
+
+@unittest.skipUnless(HAVE_CLIENT, "httpx not installed")
+class WebApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.rec_dir = tmp / "recordings"
+        self.rec_dir.mkdir()
+        self._env = mock.patch.dict(
+            os.environ,
+            {
+                "USC_PASSWORD": ADMIN_PW,
+                "USC_VIEWER_PASSWORD": VIEWER_PW,
+                "SECRET_KEY": "k" * 32,
+                "USC_LABEL_SETTINGS_PATH": str(tmp / "label_settings.json"),
+            },
+        )
+        self._env.start()
+        import web.app as webapp
+
+        self.webapp = webapp
+        self._patches = [
+            mock.patch.object(webapp, "RECORDINGS_DIR", self.rec_dir),
+            mock.patch.object(webapp, "VIEWER_PASSWORD", VIEWER_PW),
+            mock.patch.object(webapp, "OVERVIEW_STORE", webapp.OverviewStore()),
+        ]
+        for p in self._patches:
+            p.start()
+        webapp.LOGIN_THROTTLE.reset("testclient")
+        from core.report.votes import clear_label_map_cache
+
+        clear_label_map_cache()
+        self.name = "rec.jsonl"
+        _recording(self.rec_dir / self.name)
+
+    def tearDown(self) -> None:
+        for p in reversed(self._patches):
+            p.stop()
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def _client(self, role: str | None) -> TestClient:
+        client = TestClient(self.webapp.app)
+        if role:
+            pw = ADMIN_PW if role == "admin" else VIEWER_PW
+            r = client.post("/login", data={"password": pw, "role": role}, follow_redirects=False)
+            self.assertEqual(r.status_code, 303, r.text[:200])
+        return client
+
+    # ── access control ───────────────────────────────────────────────
+    def test_anonymous_is_refused(self) -> None:
+        c = self._client(None)
+        self.assertEqual(c.get("/api/labels").status_code, 401)
+        self.assertEqual(c.get(f"/api/recordings/{self.name}/overview").status_code, 401)
+        r = c.get("/data", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertIn("/login", r.headers["location"])
+
+    def test_viewer_is_read_only(self) -> None:
+        c = self._client("viewer")
+        labels = c.get("/api/labels").json()
+        self.assertFalse(labels["editable"])
+        self.assertEqual(c.put("/api/labels", json={"labels": {}}).status_code, 403)
+        r = c.post("/api/recordings/delete", data={"filename": self.name}, follow_redirects=False)
+        self.assertIn("viewer_readonly", r.headers["location"])
+        self.assertTrue((self.rec_dir / self.name).exists())
+
+    def test_admin_can_save_labels(self) -> None:
+        c = self._client("admin")
+        r = c.put("/api/labels", json={"labels": {"Car": {"category": "ignore"}}})
+        self.assertEqual(r.status_code, 200)
+        car = next(x for x in c.get("/api/labels").json()["labels"] if x["label"] == "Car")
+        self.assertEqual(car["category"], "ignore")
+        bad = c.put("/api/labels", json={"labels": {"Car": {"category": "Nope"}}})
+        self.assertEqual(bad.status_code, 400)
+
+    # ── report streaming ─────────────────────────────────────────────
+    def test_report_streams_to_done(self) -> None:
+        c = self._client("viewer")
+        r = c.post("/api/recordings/report", json={"files": [self.name]})
+        lines = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+        self.assertEqual(lines[0]["stage"], "start")
+        self.assertEqual(lines[-1]["stage"], "done", lines[-1])
+        report = lines[-1]["report"]
+        self.assertIn("zone_a", report)
+        self.assertGreater(report["zone_c"]["sound_events"]["total"], 0)
+
+    def test_report_rejects_unknown_file(self) -> None:
+        c = self._client("viewer")
+        r = c.post("/api/recordings/report", json={"files": ["missing.jsonl"]})
+        last = [json.loads(x) for x in r.text.splitlines() if x.strip()][-1]
+        self.assertEqual(last.get("code"), "not_found")
+
+    # ── Inspect ──────────────────────────────────────────────────────
+    def test_overview_and_window(self) -> None:
+        c = self._client("viewer")
+        ov = c.get(f"/api/recordings/{self.name}/overview").json()
+        self.assertTrue(ov["ok"])
+        self.assertEqual(ov["summary"]["chunks"], 600)
+        t = ov["summary"]["started_at"]
+        win = c.get(f"/api/recordings/{self.name}/overview/series", params={"t": t}).json()
+        self.assertTrue(win["ok"])
+        self.assertGreater(len(win["points"]), 0)
+
+    def test_large_overview_builds_in_background(self) -> None:
+        c = self._client("viewer")
+        with mock.patch.object(self.webapp, "OVERVIEW_BACKGROUND_BYTES", 10):
+            first = c.get(f"/api/recordings/{self.name}/overview").json()
+            self.assertTrue(first.get("building"), first)
+            for _ in range(100):
+                if not self.webapp._overview_jobs:
+                    break
+                time.sleep(0.05)
+        ready = c.get(f"/api/recordings/{self.name}/overview").json()
+        self.assertTrue(ready["ok"])
+
+    def test_path_traversal_rejected(self) -> None:
+        c = self._client("admin")
+        r = c.get("/api/recordings/..%2F..%2Fetc%2Fpasswd.jsonl/overview")
+        self.assertIn(r.status_code, (400, 404))
+
+    # ── delete ───────────────────────────────────────────────────────
+    def test_admin_delete_removes_caches(self) -> None:
+        c = self._client("admin")
+        c.get(f"/api/recordings/{self.name}/overview")  # builds .overview.json
+        self.assertTrue((self.rec_dir / "rec.overview.json").exists())
+        r = c.post("/api/recordings/delete", data={"filename": self.name}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(list(self.rec_dir.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -234,7 +234,10 @@ class OverviewWindowSeriesTests(unittest.TestCase):
         return out
 
     def test_window_returns_about_two_minutes(self) -> None:
-        from core.recording_overview import build_overview_window_series, created_at_to_ms
+        from core.recording_overview import (
+            build_overview_window_series,
+            created_at_to_ms,
+        )
 
         points = self._points(400)
         center = created_at_to_ms(points[200]["t"])

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
-from core.classifier_dasm import frames_to_spans
 from core.clap_event_buffer import ChunkTelemetry
+from core.classifier_dasm import frames_to_spans
 from core.dasm_capture import CaptureState, FixedDasmCapture
 from core.dasm_onnx import (
     OPEN_VOCAB_SLOTS,
@@ -19,9 +19,9 @@ from core.dasm_onnx import (
 )
 from core.dasm_preprocess import log_mel_spectrogram, pad_or_truncate
 from core.dasm_prompts import (
-    DasmPromptPair,
     EXPECTED_MODEL_NAME,
     MAX_OPEN_VOCAB_PROMPTS,
+    DasmPromptPair,
     embeddings_compatible,
     load_embeddings,
     load_window_config,
@@ -90,7 +90,7 @@ class TestDasmCapture(unittest.TestCase):
         cap = FixedDasmCapture(sr, pre_roll_s=pre_s, post_roll_s=post_s)
         chunk = int(0.05 * sr)
         telem = ChunkTelemetry(gate_open=True, dba_spl=60.0, chunk_index=0)
-        for i in range(10):
+        for _ in range(10):
             cap.feed(np.random.randn(chunk).astype(np.float32) * 0.1, telem)
         self.assertTrue(cap.warm)
         cap.arm({"trigger_reason": "test"})

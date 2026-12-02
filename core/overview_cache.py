@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core.events import event_recording_id
+from core.jsonfast import loads as fast_json_loads
 from core.loudness import DEFAULT_CALIB_OFFSET
 from core.recording_overview import (
     CHART_MAX_POINTS,
@@ -406,7 +407,7 @@ def feed_file(
             text = line.strip()
             if text:
                 try:
-                    event = json.loads(text)
+                    event = fast_json_loads(text)
                 except ValueError:
                     event = None
                 if isinstance(event, dict):
@@ -585,7 +586,7 @@ def read_window(
             if not text:
                 continue
             try:
-                event = json.loads(text)
+                event = fast_json_loads(text)
             except ValueError:
                 continue
             slim = slim_event_point(

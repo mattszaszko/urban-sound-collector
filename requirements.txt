@@ -6,6 +6,7 @@
 numpy==2.4.6        # Pi 1's TensorFlow fallback doesn't support numpy 2.5 yet
 scipy==1.18.1
 soundfile==0.14.0
+orjson==3.13.0      # ~2x faster JSONL parsing (falls back to json if missing)
 pyalsaaudio==0.11.0; sys_platform == "linux"   # needs libasound2-dev to build
 # YAMNet interpreter (not pinned here; install one per Pi):
 #   ai-edge-litert (Python 3.12/3.13, recommended)   pip install ai-edge-litert

@@ -118,7 +118,7 @@ def _find_peaks(
     merged: list[tuple[float, float]] = []
     for hz, power in candidates:
         too_close = False
-        for kept_hz, kept_power in merged:
+        for kept_hz, _kept_power in merged:
             min_hz = min(hz, kept_hz)
             if abs(hz - kept_hz) < min_hz * _HALF_THIRD_OCTAVE:
                 too_close = True

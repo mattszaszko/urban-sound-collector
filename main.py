@@ -9,7 +9,6 @@ import os
 import signal
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, TextIO
 
@@ -22,14 +21,13 @@ from core.audio_constants import (
     CAPTURE_SAMPLE_RATE,
     CAPTURE_STARTUP_DISCARD_SECONDS,
 )
-from core.capture_alsa import AlsAudioCapture
-from core.classifier_clap import ClapClassifier
-from core.classifier_dasm import DasmClassifier
-from core.classifier_tflite import (
-    DEFAULT_MODEL_PATH,
-    MODEL_VERSION,
-    YamnetTFLiteClassifier,
+from core.audio_writer import (
+    DEFAULT_AUDIO_FORMAT,
+    audio_suffix,
+    normalize_audio_format,
+    open_audio_writer,
 )
+from core.capture_alsa import AlsAudioCapture
 from core.clap_capture import DynamicClapCapture
 from core.clap_event_buffer import ChunkTelemetry
 from core.clap_trigger import (
@@ -42,19 +40,20 @@ from core.clap_trigger import (
     evaluate_arm,
     load_trigger_config,
 )
+from core.classifier_clap import ClapClassifier
+from core.classifier_dasm import DasmClassifier
+from core.classifier_tflite import (
+    DEFAULT_MODEL_PATH,
+    MODEL_VERSION,
+    YamnetTFLiteClassifier,
+)
 from core.dasm_capture import FixedDasmCapture
-from core.label_summary import LabelSummary
 from core.events import build_noise_event, new_recording_id, utc_now_iso
 from core.host_identity import default_device_id
+from core.label_summary import LabelSummary
 from core.loudness import DEFAULT_CALIB_OFFSET, LoudnessEngine
 from core.pcm import int32_frames_to_float32
 from core.spectrum import SpectrumEngine
-from core.audio_writer import (
-    DEFAULT_AUDIO_FORMAT,
-    audio_suffix,
-    normalize_audio_format,
-    open_audio_writer,
-)
 from core.yamnet_preprocess import (
     DEFAULT_AMBIENT_GAIN_MARGIN_DB,
     DEFAULT_AMBIENT_PERCENTILE,
@@ -362,8 +361,23 @@ def setup_logging(log_path: Path) -> None:
     root.addHandler(stderr_handler)
 
 
+# Forcing every line to the SD card (~86,000 times a day) wears it out. Lines are
+# still flushed to the OS immediately (the web UI sees them live, and they survive
+# a crash of this process); only a power cut can lose up to this many seconds.
+DEFAULT_FSYNC_INTERVAL_S = 5.0
+
+
+def _fsync_interval_from_env() -> float:
+    """Seconds between forced disk writes (``USC_FSYNC_INTERVAL_S``, 0 = every line)."""
+    raw = os.environ.get("USC_FSYNC_INTERVAL_S", "").strip()
+    try:
+        return max(0.0, float(raw)) if raw else DEFAULT_FSYNC_INTERVAL_S
+    except ValueError:
+        return DEFAULT_FSYNC_INTERVAL_S
+
+
 class JsonlWriter:
-    """Append JSONL with flush + fsync after each line.
+    """Append JSONL: flush every line, ``fsync`` at most every few seconds.
 
     Also keeps a running label summary (``<name>.labels.json``) for the web UI's
     label settings page, refreshed every ``SUMMARY_EVERY`` events and on close.
@@ -371,12 +385,18 @@ class JsonlWriter:
 
     SUMMARY_EVERY = 300
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, fsync_interval_s: float | None = None) -> None:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.handle: TextIO = self.path.open("a", encoding="utf-8")
         self.labels = LabelSummary()
         self._since_summary = 0
+        self.fsync_interval_s = (
+            _fsync_interval_from_env()
+            if fsync_interval_s is None
+            else max(0.0, float(fsync_interval_s))
+        )
+        self._last_fsync = time.monotonic()
 
     def observe(self, event: dict) -> None:
         self.labels.add_event(event)
@@ -394,7 +414,10 @@ class JsonlWriter:
     def write_line(self, line: str) -> None:
         self.handle.write(line + "\n")
         self.handle.flush()
-        os.fsync(self.handle.fileno())
+        now = time.monotonic()
+        if now - self._last_fsync >= self.fsync_interval_s:
+            os.fsync(self.handle.fileno())
+            self._last_fsync = now
 
     def close(self) -> None:
         try:
