@@ -227,5 +227,70 @@ class RollingThresholdTests(unittest.TestCase):
         thr = rolling_thresholds(prepare_chunks(events, zone=zone), window_chunks=600, offset_db=6.0)
         self.assertEqual(thr[-1], 46.0)
 
+
+# Levels (dBA) from a real recording, 2026-11-30 17:59:30–18:03:30 local, of a busy street in
+# rush hour: the level never returns to the ~47 dBA background, but individual car passes
+# peak at 61.7, 65.0, 69.5, 70.1, 63.1 and 62.4 dBA with 6–14 dB dips between them.
+RUSH_HOUR_LEVELS = [
+    46.8, 46.3, 46.7, 46.5, 47.5, 48.9, 49.5, 54.7, 54.5, 57.9, 59.7, 61.7,
+    61.0, 60.0, 58.4, 56.7, 55.3, 54.7, 55.2, 55.6, 57.6, 59.4, 59.8, 60.1,
+    60.3, 59.3, 58.5, 57.3, 55.3, 52.7, 50.7, 49.7, 51.5, 51.0, 51.7, 51.4,
+    52.3, 53.5, 53.0, 55.0, 57.0, 60.8, 63.4, 64.5, 65.0, 64.6, 64.2, 64.1,
+    62.5, 63.2, 63.3, 63.0, 63.3, 62.6, 61.1, 60.8, 59.2, 58.7, 60.9, 63.6,
+    63.5, 62.2, 63.2, 62.0, 60.8, 59.7, 60.4, 59.6, 58.2, 58.1, 59.4, 60.4,
+    60.0, 58.5, 59.3, 59.6, 58.1, 57.7, 58.5, 58.1, 58.5, 59.0, 60.2, 60.0,
+    59.7, 59.3, 58.6, 59.0, 59.1, 59.5, 60.1, 60.0, 59.3, 58.0, 58.3, 58.8,
+    58.6, 59.1, 57.4, 54.9, 54.6, 58.0, 60.3, 62.5, 62.6, 62.9, 61.8, 63.1,
+    62.8, 63.5, 62.7, 61.0, 58.1, 58.1, 58.7, 60.8, 63.5, 65.3, 66.3, 66.8,
+    68.2, 69.5, 69.3, 67.1, 65.6, 65.2, 64.3, 64.8, 63.2, 61.4, 59.8, 58.2,
+    57.6, 56.1, 55.9, 56.9, 55.8, 55.6, 55.7, 55.8, 56.4, 56.8, 56.4, 56.5,
+    57.7, 57.6, 57.6, 61.4, 62.3, 66.8, 70.1, 69.0, 65.4, 62.6, 60.0, 58.5,
+    58.8, 59.4, 58.3, 60.3, 58.8, 56.5, 57.0, 54.7, 54.0, 53.4, 55.8, 58.9,
+    58.3, 58.6, 60.5, 63.1, 62.0, 59.4, 57.4, 54.8, 56.4, 56.0, 58.0, 60.4,
+    60.4, 60.2, 55.8, 53.5, 52.7, 52.0, 52.7, 52.7, 55.1, 57.8, 60.2, 61.3,
+    62.4, 61.6, 61.7, 61.7, 60.1, 60.7, 60.3, 61.5, 61.6, 60.6, 59.6, 58.3,
+    55.9, 53.7, 52.2, 51.0, 49.4, 48.6, 48.2, 48.6, 48.7, 49.2, 49.8, 50.5,
+    51.8, 52.6, 55.2, 58.5, 60.2, 61.4, 60.9, 59.8, 60.6, 63.3, 62.6, 61.5,
+    61.0, 59.7, 60.4, 59.6, 59.4, 60.6, 59.1, 56.2, 54.0, 55.1, 54.6, 56.0,
+    57.6, 58.2, 57.7, 56.7, 56.7, 55.7,
+]
+
+
+class DipSplitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        clear_label_map_cache()
+        self.zone = ZoneInfo("Europe/Amsterdam")
+
+    def _events(self, split_dip_db: float):
+        background = [46.5 + (i % 7) * 0.5 for i in range(615)]  # 10 min, L90 ≈ 47
+        levels = background + RUSH_HOUR_LEVELS
+        chunks = prepare_chunks(
+            [_chunk(i, dba=v) for i, v in enumerate(levels)], zone=self.zone
+        )
+        cfg = load_label_map()
+        cfg = {**cfg, "segmentation": {**cfg["segmentation"], "split_dip_db": split_dip_db}}
+        return [e for e in segment_acoustic_events(chunks, label_map=cfg) if e.start_index >= 615]
+
+    def test_rush_hour_is_one_long_event_without_dip_split(self) -> None:
+        longest = max(e.chunk_count for e in self._events(0.0))
+        self.assertGreater(longest, 120)
+
+    def test_dip_split_separates_car_passes(self) -> None:
+        events = self._events(6.0)
+        self.assertGreaterEqual(len(events), 5)
+        self.assertLessEqual(max(e.chunk_count for e in events), 70)
+        peaks = sorted(round(e.max_dba) for e in events)
+        for expected in (65, 70, 70):  # the 65.0, 69.5 and 70.1 dBA passes are separate
+            self.assertIn(expected, peaks)
+            peaks.remove(expected)
+
+    def test_one_second_glitch_does_not_split(self) -> None:
+        levels = [40.0] * 30 + [65.0, 66.0, 64.0, 50.0, 65.0, 66.0, 64.0] + [40.0] * 10
+        chunks = prepare_chunks(
+            [_chunk(i, dba=v) for i, v in enumerate(levels)], zone=self.zone
+        )
+        events = segment_acoustic_events(chunks)
+        self.assertEqual(len(events), 1)
+
 if __name__ == "__main__":
     unittest.main()

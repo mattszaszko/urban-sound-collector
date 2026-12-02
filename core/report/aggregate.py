@@ -29,6 +29,7 @@ from core.report.segment import (
     DEFAULT_MAX_EVENT_CHUNKS,
     DEFAULT_ROLLING_OFFSET_DB,
     DEFAULT_ROLLING_WINDOW_S,
+    DEFAULT_SPLIT_DIP_DB,
     DEFAULT_THRESHOLD_MODE,
     relabel_rules,
     segment_acoustic_events,
@@ -237,6 +238,7 @@ def apply_report_segmentation_overrides(
     threshold_db: float | None = None,
     l90_offset_db: float | None = None,
     rolling_offset_db: float | None = None,
+    split_dip_db: float | None = None,
     chunk_dbas: list[float] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
@@ -297,6 +299,12 @@ def apply_report_segmentation_overrides(
             2,
         )
         seg.setdefault("rolling_window_s", DEFAULT_ROLLING_WINDOW_S)
+    if split_dip_db is not None:
+        seg["split_dip_db"] = round(max(0.0, _as_float(split_dip_db, DEFAULT_SPLIT_DIP_DB)), 2)
+    else:
+        seg["split_dip_db"] = round(
+            max(0.0, _as_float(seg.get("split_dip_db"), DEFAULT_SPLIT_DIP_DB)), 2
+        )
     if offset_used is not None:
         seg["l90_offset_db"] = round(float(offset_used), 2)
     if l90_used is not None:
@@ -313,6 +321,7 @@ def apply_report_segmentation_overrides(
         "rolling_offset_db": seg.get("rolling_offset_db"),
         "rolling_window_s": seg.get("rolling_window_s"),
         "max_event_chunks": seg.get("max_event_chunks", DEFAULT_MAX_EVENT_CHUNKS),
+        "split_dip_db": seg.get("split_dip_db"),
     }
     return out_map, meta
 
@@ -792,6 +801,7 @@ def build_dashboard_report(
     threshold_db: float | None = None,
     l90_offset_db: float | None = None,
     rolling_offset_db: float | None = None,
+    split_dip_db: float | None = None,
     display_db_offset: float = 0.0,
 ) -> dict[str, Any]:
     """
@@ -838,6 +848,7 @@ def build_dashboard_report(
         threshold_db=threshold_db,
         l90_offset_db=l90_offset_db,
         rolling_offset_db=rolling_offset_db,
+        split_dip_db=split_dip_db,
         chunk_dbas=[c.dba for c in all_chunks],
     )
 

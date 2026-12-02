@@ -262,6 +262,8 @@ DEFAULT_THRESHOLD_MODE = "rolling"
 DEFAULT_ROLLING_WINDOW_S = 600.0     # background = L90 of the previous 10 minutes
 DEFAULT_ROLLING_OFFSET_DB = 6.0      # an event must stand this far above it
 DEFAULT_MAX_EVENT_CHUNKS = 180       # ~3 minutes; longer runs are split
+DEFAULT_SPLIT_DIP_DB = 6.0           # a dip this deep between two peaks starts a new event
+SPLIT_DIP_MIN_CHUNKS = 2             # ...if it lasts this many readings (no 1 s glitches)
 ROLLING_MIN_SAMPLES = 30             # until then the background is the quietest so far
 
 
@@ -338,12 +340,19 @@ def segment_acoustic_events(
     Up to ``max_gap_chunks`` quieter chunks are bridged inside an event; quiet
     chunks at the end are trimmed. A time gap or a different source file always
     ends the current event, and events longer than ``max_event_chunks`` are split.
+
+    Dip splitting (``split_dip_db``, 0 disables): in continuous traffic the level
+    may never fall back to the background, yet each passing car is a separate
+    peak. When the level stays at least ``split_dip_db`` below the event's peak
+    for ``SPLIT_DIP_MIN_CHUNKS`` readings and then rises at least as much again,
+    a new event starts at the dip.
     """
     cfg = label_map or load_label_map()
     themes = theme_by_label if theme_by_label is not None else load_display_theme_map()
     seg = cfg.get("segmentation") or {}
     max_gap = int(seg.get("max_gap_chunks", 2))
     max_len = max(1, int(seg.get("max_event_chunks", DEFAULT_MAX_EVENT_CHUNKS)))
+    split_dip = max(0.0, float(seg.get("split_dip_db", DEFAULT_SPLIT_DIP_DB)))
     thresholds = event_thresholds(chunks, seg)
     per_chunk = isinstance(thresholds, list)
 
@@ -355,9 +364,42 @@ def segment_acoustic_events(
     current_start = -1
     quiet_gap = 0
     bridged = 0
+    # Dip tracking inside the current event.
+    peak: float | None = None
+    dip: float | None = None
+    dip_pos = -1  # position of the dip within ``current``
+    low_run = 0  # consecutive readings at least ``split_dip`` below the peak
+    dip_confirmed = False
+
+    def _track(level: float) -> None:
+        nonlocal peak, dip, dip_pos, low_run, dip_confirmed
+        if peak is None or level > peak:
+            peak, dip, dip_pos = level, None, -1
+            low_run, dip_confirmed = 0, False
+            return
+        if dip is None or level < dip:
+            dip, dip_pos = level, len(current) - 1
+        if split_dip and peak - level >= split_dip:
+            low_run += 1
+            if low_run >= SPLIT_DIP_MIN_CHUNKS:
+                dip_confirmed = True
+        else:
+            low_run = 0
+
+    def _split_at_dip() -> None:
+        """Close the event before the dip; continue a new one from the dip."""
+        nonlocal current, current_start, peak, dip, dip_pos, low_run, dip_confirmed
+        tail = current[dip_pos:]
+        tail_start = current_start + dip_pos
+        current = current[:dip_pos]
+        _flush()
+        current, current_start = tail, tail_start
+        peak = max(c.dba for c in tail)
+        dip, dip_pos = None, -1
+        low_run, dip_confirmed = 0, False
 
     def _flush() -> None:
-        nonlocal current, quiet_gap, bridged
+        nonlocal current, quiet_gap, bridged, peak, dip, dip_pos, low_run, dip_confirmed
         while current and current[-1].dba < _thr(current_start + len(current) - 1):
             current.pop()
         if current:
@@ -373,13 +415,25 @@ def segment_acoustic_events(
         current = []
         quiet_gap = 0
         bridged = 0
+        peak, dip, dip_pos = None, None, -1
+        low_run, dip_confirmed = 0, False
 
     prev: AcousticChunk | None = None
     for idx, chunk in enumerate(chunks):
         if current and prev is not None and _breaks_event(prev, chunk):
             _flush()
         prev = chunk
-        if chunk.dba >= _thr(idx):
+        level = float(chunk.dba)
+        if level >= _thr(idx):
+            if (
+                split_dip
+                and current
+                and dip_confirmed
+                and dip is not None
+                and level - dip >= split_dip
+                and dip_pos > 0
+            ):
+                _split_at_dip()
             if current and len(current) >= max_len:
                 _flush()
             if current and quiet_gap:
@@ -388,6 +442,7 @@ def segment_acoustic_events(
                 current_start = idx
             quiet_gap = 0
             current.append(chunk)
+            _track(level)
             continue
 
         # Below threshold
@@ -396,6 +451,7 @@ def segment_acoustic_events(
         quiet_gap += 1
         if quiet_gap <= max_gap:
             current.append(chunk)
+            _track(level)
             continue
         _flush()
 

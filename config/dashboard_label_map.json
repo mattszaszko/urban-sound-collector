@@ -60,7 +60,8 @@
     "active_dba_threshold": 45.0,
     "max_gap_chunks": 2,
     "min_event_chunks": 2,
-    "max_event_chunks": 180
+    "max_event_chunks": 180,
+    "split_dip_db": 6.0
   },
   "relabel_rules": [
     {

@@ -1854,7 +1854,10 @@
           long event; passing trucks, sirens or shouts on top of it do. Events end at a time
           gap or a different recording, are split after about 3 minutes, and are dropped
           when shorter than the minimum length. Data settings can switch to a fixed dBA
-          threshold instead. Each event is named by the YAMNet label most of its readings
+          threshold instead. In continuous traffic the level may never fall back to the
+          background, so a new event also starts when the level drops at least 6&nbsp;dB
+          below the last peak for 2&nbsp;seconds or more and then rises again: each passing
+          car becomes its own event. Each event is named by the YAMNet label most of its readings
           agreed on; readings only vote when their label passes its confidence threshold and
           isn’t ignored (Settings → Sound labels).
         </p>
@@ -2315,6 +2318,11 @@
           <label for="rpt-opt-max-gap">Quiet-chunk bridge (max_gap_chunks)</label>
           <input type="number" id="rpt-opt-max-gap" min="0" step="1" value="2">
           <div class="field-note">Max consecutive below-threshold chunks kept inside one event.</div>
+        </div>
+        <div>
+          <label for="rpt-opt-split-dip">Split at dips of (dB)</label>
+          <input type="number" id="rpt-opt-split-dip" min="0" step="0.5" value="6">
+          <div class="field-note">In continuous traffic, a new event starts when the level drops this far below the last peak for 2+ seconds and rises again, so each passing car is its own event. 0 turns it off.</div>
         </div>
         <div style="grid-column:1 / -1">
           <div style="font-size:.78rem;font-weight:600;margin-bottom:.35rem">Event threshold</div>
@@ -6052,12 +6060,14 @@ function readReportOptionsFromForm() {
   const thrEl = document.getElementById('rpt-opt-threshold-db');
   const offEl = document.getElementById('rpt-opt-l90-offset');
   const rollEl = document.getElementById('rpt-opt-rolling-offset');
+  const dipEl = document.getElementById('rpt-opt-split-dip');
   const mode = (document.querySelector('input[name="rpt-threshold-mode"]:checked') || {}).value || 'rolling';
   const minEvent = Math.max(0, parseInt(minEl && minEl.value, 10));
   const maxGap = Math.max(0, parseInt(gapEl && gapEl.value, 10));
   const thresholdDb = Number(thrEl && thrEl.value);
   const l90Offset = Number(offEl && offEl.value);
   const rollingOffset = Number(rollEl && rollEl.value);
+  const splitDip = Number(dipEl && dipEl.value);
   return {
     min_event_chunks: Number.isFinite(minEvent) ? minEvent : 2,
     max_gap_chunks: Number.isFinite(maxGap) ? maxGap : 2,
@@ -6065,6 +6075,7 @@ function readReportOptionsFromForm() {
     threshold_db: Number.isFinite(thresholdDb) ? thresholdDb : 45,
     l90_offset_db: Number.isFinite(l90Offset) ? l90Offset : 5,
     rolling_offset_db: Number.isFinite(rollingOffset) ? rollingOffset : 6,
+    split_dip_db: Number.isFinite(splitDip) && splitDip >= 0 ? splitDip : 6,
   };
 }
 
@@ -6080,6 +6091,8 @@ function applyReportOptionsToForm(opts) {
   if (offEl && opts.l90_offset_db != null) offEl.value = String(opts.l90_offset_db);
   const rollEl = document.getElementById('rpt-opt-rolling-offset');
   if (rollEl && opts.rolling_offset_db != null) rollEl.value = String(opts.rolling_offset_db);
+  const dipEl = document.getElementById('rpt-opt-split-dip');
+  if (dipEl && opts.split_dip_db != null) dipEl.value = String(opts.split_dip_db);
   const mode = ['rolling', 'absolute', 'l90_offset'].includes(opts.threshold_mode)
     ? opts.threshold_mode
     : 'rolling';
@@ -6115,6 +6128,7 @@ function reportOptionsFromQuery() {
   const thresholdDb = Number(q.get('threshold_db') || '45');
   const l90Offset = Number(q.get('l90_offset_db') || '5');
   const rollingOffset = Number(q.get('rolling_offset_db') || '6');
+  const splitDip = Number(q.has('split_dip_db') ? q.get('split_dip_db') : '6');
   return {
     min_event_chunks: Number.isFinite(minEvent) ? minEvent : 2,
     max_gap_chunks: Number.isFinite(maxGap) ? maxGap : 2,
@@ -6122,6 +6136,7 @@ function reportOptionsFromQuery() {
     threshold_db: Number.isFinite(thresholdDb) ? thresholdDb : 45,
     l90_offset_db: Number.isFinite(l90Offset) ? l90Offset : 5,
     rolling_offset_db: Number.isFinite(rollingOffset) ? rollingOffset : 6,
+    split_dip_db: Number.isFinite(splitDip) && splitDip >= 0 ? splitDip : 6,
   };
 }
 
@@ -6130,7 +6145,7 @@ function currentReportOptions() {
     || readReportOptionsFromForm()
     || {
       min_event_chunks: 2, max_gap_chunks: 2, threshold_mode: 'rolling',
-      threshold_db: 45, l90_offset_db: 5, rolling_offset_db: 6,
+      threshold_db: 45, l90_offset_db: 5, rolling_offset_db: 6, split_dip_db: 6,
     };
 }
 
@@ -6143,7 +6158,7 @@ function currentReportOptions() {
       persistReportOptions(readReportOptionsFromForm());
     });
   });
-  ['rpt-opt-min-event', 'rpt-opt-max-gap', 'rpt-opt-threshold-db', 'rpt-opt-l90-offset', 'rpt-opt-rolling-offset'].forEach((id) => {
+  ['rpt-opt-min-event', 'rpt-opt-max-gap', 'rpt-opt-threshold-db', 'rpt-opt-l90-offset', 'rpt-opt-rolling-offset', 'rpt-opt-split-dip'].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.addEventListener('change', () => persistReportOptions(readReportOptionsFromForm()));
@@ -6184,6 +6199,7 @@ if (generateReportBtn) {
     params.set('threshold_db', String(opts.threshold_db));
     params.set('l90_offset_db', String(opts.l90_offset_db));
     if (opts.rolling_offset_db != null) params.set('rolling_offset_db', String(opts.rolling_offset_db));
+    if (opts.split_dip_db != null) params.set('split_dip_db', String(opts.split_dip_db));
     window.location.href = `/report?${params.toString()}`;
   });
 }
@@ -6761,8 +6777,10 @@ function renderBudgetMeta(meta, budget) {
   } else {
     thrLine = `Active threshold ${Number(opts.active_dba_threshold ?? seg.active_dba_threshold ?? 45).toFixed(1)} dBA (absolute)`;
   }
+  const dipDb = opts.split_dip_db ?? seg.split_dip_db;
   const bits = [
     thrLine,
+    dipDb ? `new event at ${Number(dipDb).toFixed(0)} dB dips` : null,
     `min event ${opts.min_event_chunks ?? seg.min_event_chunks ?? 2} chunk(s)`,
     `bridge ${opts.max_gap_chunks ?? seg.max_gap_chunks ?? 2}`,
     budget && budget.seconds_total != null
@@ -7638,6 +7656,7 @@ async function loadDashboardReport(files) {
         threshold_db: opts.threshold_db,
         l90_offset_db: opts.l90_offset_db,
         rolling_offset_db: opts.rolling_offset_db,
+        split_dip_db: opts.split_dip_db,
       }),
     });
   } catch (err) {

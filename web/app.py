@@ -1483,6 +1483,7 @@ def _build_report_ndjson(
     threshold_db: float | None = None,
     l90_offset_db: float | None = None,
     rolling_offset_db: float | None = None,
+    split_dip_db: float | None = None,
 ) -> Iterator[str]:
     """Yield NDJSON progress lines, then a final done/error object."""
 
@@ -1561,6 +1562,7 @@ def _build_report_ndjson(
                     threshold_db=threshold_db,
                     l90_offset_db=l90_offset_db,
                     rolling_offset_db=rolling_offset_db,
+                    split_dip_db=split_dip_db,
                     display_db_offset=float(DISPLAY_DB_OFFSET),
                 )
             except _ReportCancelled:
@@ -2564,6 +2566,7 @@ async def api_recordings_report(request: Request):
     threshold_db = _opt_float(body.get("threshold_db"))
     l90_offset_db = _opt_float(body.get("l90_offset_db"))
     rolling_offset_db = _opt_float(body.get("rolling_offset_db"))
+    split_dip_db = _opt_float(body.get("split_dip_db"))
 
     return StreamingResponse(
         _build_report_ndjson(
@@ -2575,6 +2578,7 @@ async def api_recordings_report(request: Request):
             threshold_db=threshold_db,
             l90_offset_db=l90_offset_db,
             rolling_offset_db=rolling_offset_db,
+            split_dip_db=split_dip_db,
         ),
         media_type="application/x-ndjson",
         headers={
