@@ -12,6 +12,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.classifier_clap import rebuild_text_embeddings  # noqa: E402
+from core.user_config import user_config_path  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,12 +20,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--prompts",
         type=Path,
-        default=REPO_ROOT / "config" / "clap_prompts.json",
+        default=user_config_path("clap_prompts.json"),
     )
     parser.add_argument(
         "--out",
         type=Path,
-        default=REPO_ROOT / "config" / "clap_prompt_embeddings.npz",
+        default=user_config_path("clap_prompt_embeddings.npz"),
     )
     args = parser.parse_args(argv)
     result = rebuild_text_embeddings(prompts_path=args.prompts, embeddings_path=args.out)

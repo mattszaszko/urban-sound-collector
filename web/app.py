@@ -67,6 +67,7 @@ from core.recording_overview import (
 )
 from core.report import DEFAULT_SITE_TIMEZONE, build_dashboard_report
 from core.report.timeutil import resolve_zone, to_local
+from core.user_config import user_config_path
 from core.yamnet_preprocess import DEFAULT_GATE_SENSITIVITY_DB
 
 load_dotenv(Path(__file__).parent.parent / ".env")
@@ -91,10 +92,11 @@ else:
     PYTHON = sys.executable
 
 CONFIG_DIR = REPO_ROOT / "config"
-CLAP_PROMPTS_PATH = CONFIG_DIR / "clap_prompts.json"
-CLAP_TRIGGERS_PATH = CONFIG_DIR / "clap_triggers.json"
+# UI-edited settings live in untracked config/local/ (seeded from config/ on first use).
+CLAP_PROMPTS_PATH = user_config_path("clap_prompts.json")
+CLAP_TRIGGERS_PATH = user_config_path("clap_triggers.json")
 DASM_PROMPTS_PATH = CONFIG_DIR / "dasm_prompts.json"
-DASM_WINDOW_PATH = CONFIG_DIR / "dasm_window.json"
+DASM_WINDOW_PATH = user_config_path("dasm_window.json")
 DASM_EMBEDDINGS_PATH = CONFIG_DIR / "dasm_query_embeddings.npz"
 YAMNET_CATALOG_PATH = CONFIG_DIR / "yamnet_label_catalog.json"
 

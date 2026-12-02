@@ -11,11 +11,14 @@ from typing import Any
 import numpy as np
 
 from core.dasm_onnx import OPEN_VOCAB_SLOTS, QUERY_DIM
+from core.user_config import user_config_path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROMPTS_PATH = REPO_ROOT / "config" / "dasm_prompts.json"
 DEFAULT_EMBEDDINGS_PATH = REPO_ROOT / "config" / "dasm_query_embeddings.npz"
-DEFAULT_WINDOW_PATH = REPO_ROOT / "config" / "dasm_window.json"
+# Device copy in config/local/ (edited in the web UI); prompts/embeddings stay tracked
+# because they are baked on a PC and pulled. See core/user_config.py.
+DEFAULT_WINDOW_PATH = user_config_path("dasm_window.json")
 
 EXPECTED_MODEL_NAME = "dasm-htsat-text-onnx"
 DEFAULT_PROMPT_PREFIX = "sound of "

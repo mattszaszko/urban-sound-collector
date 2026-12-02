@@ -15,9 +15,11 @@ from core.clap_capture import (
     DEFAULT_PEAK_DECAY_DB,
     DEFAULT_PRE_ONSET_PAD_MS,
 )
+from core.user_config import user_config_path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_TRIGGERS_PATH = REPO_ROOT / "config" / "clap_triggers.json"
+# Device copy in config/local/ (edited in the web UI); see core/user_config.py.
+DEFAULT_TRIGGERS_PATH = user_config_path("clap_triggers.json")
 
 CLAP_STATUS_TRIGGERED = "triggered"
 CLAP_STATUS_SCHEDULED = "scheduled"

@@ -10,9 +10,12 @@ from typing import Any
 
 import numpy as np
 
+from core.user_config import user_config_path
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PROMPTS_PATH = REPO_ROOT / "config" / "clap_prompts.json"
-DEFAULT_EMBEDDINGS_PATH = REPO_ROOT / "config" / "clap_prompt_embeddings.npz"
+# Device copies in config/local/ (edited in the web UI); see core/user_config.py.
+DEFAULT_PROMPTS_PATH = user_config_path("clap_prompts.json")
+DEFAULT_EMBEDDINGS_PATH = user_config_path("clap_prompt_embeddings.npz")
 
 # Expected by clap-htsat-unfused ONNX path
 EXPECTED_EMBED_DIM = 512

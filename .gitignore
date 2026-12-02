@@ -6,6 +6,9 @@ __pycache__/
 venv/
 .env
 
+# Per-device settings edited in the web UI (seeded from config/; see core/user_config.py)
+config/local/
+
 # Local recording output
 recordings/
 runs/   # legacy path; prefer recordings/

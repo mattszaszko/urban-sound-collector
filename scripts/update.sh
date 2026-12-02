@@ -3,6 +3,7 @@
 #
 #   ~/urban-sound-collector/scripts/update.sh            # pull + restart if needed
 #   ~/urban-sound-collector/scripts/update.sh --restart  # restart even if nothing changed
+#   ~/urban-sound-collector/scripts/update.sh --deps     # (re)install requirements even if unchanged
 #
 # Works the same over SSH or in Raspberry Pi Connect's browser shell.
 # A running recording is never stopped: recordings are separate processes.
@@ -11,25 +12,53 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SERVICE="urban-sound-web"
 PORT="${PORT:-8080}"
+PY="$REPO/.venv/bin/python"
 PIP="$REPO/.venv/bin/pip"
 FORCE_RESTART=0
-[[ "${1:-}" == "--restart" ]] && FORCE_RESTART=1
+FORCE_DEPS=0
+for arg in "$@"; do
+  case "$arg" in
+    --restart) FORCE_RESTART=1 ;;
+    --deps) FORCE_DEPS=1; FORCE_RESTART=1 ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
 
 cd "$REPO"
 say() { printf '\n== %s\n' "$*"; }
 
-say "Checking for local changes"
-if ! git diff --quiet || ! git diff --cached --quiet; then
-  echo "This Pi has uncommitted changes to tracked files; not updating:" >&2
-  git status --short --untracked-files=no >&2
-  echo "Inspect them with 'git diff' (or discard with 'git checkout -- .') and run again." >&2
-  exit 1
+say "Tidying local changes"
+# Settings edited in the web UI now live in config/local/. Copy any that are
+# missing there (from config/, which may still hold this Pi's edits) first.
+if [[ -f core/user_config.py && -x "$PY" ]]; then
+  "$PY" -m core.user_config | sed 's/^/  /'
 fi
-echo "Clean."
+for f in $(git diff --name-only); do
+  if git diff --quiet --ignore-cr-at-eol -- "$f"; then
+    # Only Windows line endings differ: restore the original.
+    git checkout -- "$f"
+    echo "  $f: restored (only line endings differed)"
+  elif [[ "$f" == config/* && -f "config/local/${f#config/}" ]] && cmp -s "$f" "config/local/${f#config/}"; then
+    # The edit is safely kept in config/local/; reset the tracked default.
+    git checkout -- "$f"
+    echo "  $f: your edits are kept in config/local/; default restored"
+  fi
+done
+if git diff --quiet && git diff --cached --quiet; then
+  echo "  Clean."
+else
+  echo "  Keeping other local changes (git refuses the update if it would overwrite them):"
+  git status --short --untracked-files=no | sed 's/^/  /'
+fi
 
 say "Pulling from GitHub"
 OLD="$(git rev-parse HEAD)"
-git pull --ff-only
+if ! git pull --ff-only; then
+  echo >&2
+  echo "The update could not be applied (see git's message above)." >&2
+  echo "Nothing was changed. If it mentions local changes, inspect them with 'git diff'." >&2
+  exit 1
+fi
 NEW="$(git rev-parse HEAD)"
 
 if [[ "$OLD" == "$NEW" ]]; then
@@ -41,15 +70,15 @@ if [[ "$OLD" == "$NEW" ]]; then
 else
   echo "Updated $(git rev-parse --short "$OLD") -> $(git rev-parse --short "$NEW"):"
   git log --format='  %h %s' "$OLD..$NEW"
-
-  CHANGED="$(git diff --name-only "$OLD" "$NEW")"
-  for req in web/requirements-web.txt requirements.txt; do
-    if grep -qx "$req" <<<"$CHANGED"; then
-      say "Installing updated dependencies from $req"
-      "$PIP" install -q -r "$req"
-    fi
-  done
 fi
+
+CHANGED="$(git diff --name-only "$OLD" "$NEW")"
+for req in web/requirements-web.txt requirements.txt; do
+  if [[ "$FORCE_DEPS" -eq 1 ]] || grep -qx "$req" <<<"$CHANGED"; then
+    say "Installing dependencies from $req"
+    "$PIP" install -q -r "$req"
+  fi
+done
 
 say "Restarting the web UI ($SERVICE)"
 sudo systemctl restart "$SERVICE"
