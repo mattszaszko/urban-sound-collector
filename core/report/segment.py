@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+import bisect
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -37,8 +38,10 @@ def energetic_leq(levels_db: list[float]) -> float | None:
     return round(10.0 * math.log10(sum(linear) / len(linear)), 1)
 
 
-@dataclass
+@dataclass(slots=True)
 class AcousticChunk:
+    """One ~1 s reading as used by reports (kept small: millions per report)."""
+
     created_at: str
     dt_utc: datetime
     dt_local: datetime
@@ -48,7 +51,6 @@ class AcousticChunk:
     gated: bool = False
     device_id: str | None = None
     source_file: str | None = None
-    raw: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -117,7 +119,6 @@ def prepare_chunks(
                 gated=is_yamnet_gated(event),
                 device_id=device if isinstance(device, str) else None,
                 source_file=source_file,
-                raw={},
             )
         )
     out.sort(key=lambda c: c.dt_utc)
@@ -256,6 +257,12 @@ def finalize_event(
 # Consecutive chunks further apart than this (seconds) never share an event,
 # e.g. two recordings in one selection or a capture gap inside a file.
 MAX_CHUNK_STEP_S = 5.0
+# Event detection defaults (overridable in ``segmentation``).
+DEFAULT_THRESHOLD_MODE = "rolling"
+DEFAULT_ROLLING_WINDOW_S = 600.0     # background = L90 of the previous 10 minutes
+DEFAULT_ROLLING_OFFSET_DB = 6.0      # an event must stand this far above it
+DEFAULT_MAX_EVENT_CHUNKS = 180       # ~3 minutes; longer runs are split
+ROLLING_MIN_SAMPLES = 30             # until then the background is the quietest so far
 
 
 def _breaks_event(prev: AcousticChunk, nxt: AcousticChunk) -> bool:
@@ -264,23 +271,84 @@ def _breaks_event(prev: AcousticChunk, nxt: AcousticChunk) -> bool:
     return (nxt.dt_utc - prev.dt_utc).total_seconds() > MAX_CHUNK_STEP_S
 
 
+def rolling_thresholds(
+    chunks: list[AcousticChunk],
+    *,
+    window_chunks: int,
+    offset_db: float,
+) -> list[float]:
+    """Per-chunk event threshold: L90 of the preceding window + ``offset_db``.
+
+    L90 (the level exceeded 90% of the time) tracks the local background, so a
+    steady traffic hum is not an event but a truck passing over it is. The
+    window restarts at time gaps and file boundaries.
+    """
+    window_chunks = max(1, int(window_chunks))
+    out: list[float] = []
+    ordered: list[float] = []    # sorted levels in the window
+    fifo: list[float] = []       # same levels in arrival order
+    head = 0
+    prev: AcousticChunk | None = None
+    for chunk in chunks:
+        if prev is not None and _breaks_event(prev, chunk):
+            ordered, fifo, head = [], [], 0
+        prev = chunk
+        n = len(fifo) - head
+        if n == 0:
+            background = float(chunk.dba)
+        elif n < ROLLING_MIN_SAMPLES:
+            background = ordered[0]
+        else:
+            background = ordered[int(0.1 * n)]
+        out.append(background + float(offset_db))
+        level = float(chunk.dba)
+        bisect.insort(ordered, level)
+        fifo.append(level)
+        if len(fifo) - head > window_chunks:
+            old = fifo[head]
+            head += 1
+            del ordered[bisect.bisect_left(ordered, old)]
+            if head > 4 * window_chunks:  # compact the consumed prefix
+                fifo = fifo[head:]
+                head = 0
+    return out
+
+
+def event_thresholds(chunks: list[AcousticChunk], seg: dict[str, Any]) -> list[float] | float:
+    """Rolling per-chunk thresholds, or one fixed dBA threshold for other modes."""
+    mode = str(seg.get("threshold_mode") or DEFAULT_THRESHOLD_MODE)
+    if mode == "rolling":
+        window_s = float(seg.get("rolling_window_s", DEFAULT_ROLLING_WINDOW_S))
+        return rolling_thresholds(
+            chunks,
+            window_chunks=int(round(window_s / float(YAMNET_CHUNK_DURATION_SECONDS))),
+            offset_db=float(seg.get("rolling_offset_db", DEFAULT_ROLLING_OFFSET_DB)),
+        )
+    return float(seg.get("active_dba_threshold", 45.0))
+
+
 def segment_acoustic_events(
     chunks: list[AcousticChunk],
     *,
     label_map: dict[str, Any] | None = None,
     theme_by_label: dict[str, str] | None = None,
 ) -> list[AcousticEvent]:
-    """Group continuous elevated-energy chunks into acoustic events.
+    """Group chunks that stand out above the background into acoustic events.
 
     Up to ``max_gap_chunks`` quieter chunks are bridged inside an event; quiet
     chunks at the end are trimmed. A time gap or a different source file always
-    ends the current event.
+    ends the current event, and events longer than ``max_event_chunks`` are split.
     """
     cfg = label_map or load_label_map()
     themes = theme_by_label if theme_by_label is not None else load_display_theme_map()
     seg = cfg.get("segmentation") or {}
-    threshold = float(seg.get("active_dba_threshold", 45.0))
     max_gap = int(seg.get("max_gap_chunks", 2))
+    max_len = max(1, int(seg.get("max_event_chunks", DEFAULT_MAX_EVENT_CHUNKS)))
+    thresholds = event_thresholds(chunks, seg)
+    per_chunk = isinstance(thresholds, list)
+
+    def _thr(i: int) -> float:
+        return thresholds[i] if per_chunk else thresholds  # type: ignore[index,return-value]
 
     events: list[AcousticEvent] = []
     current: list[AcousticChunk] = []
@@ -290,7 +358,7 @@ def segment_acoustic_events(
 
     def _flush() -> None:
         nonlocal current, quiet_gap, bridged
-        while current and current[-1].dba < threshold:
+        while current and current[-1].dba < _thr(current_start + len(current) - 1):
             current.pop()
         if current:
             finished = finalize_event(
@@ -311,7 +379,9 @@ def segment_acoustic_events(
         if current and prev is not None and _breaks_event(prev, chunk):
             _flush()
         prev = chunk
-        if chunk.dba >= threshold:
+        if chunk.dba >= _thr(idx):
+            if current and len(current) >= max_len:
+                _flush()
             if current and quiet_gap:
                 bridged += quiet_gap
             if not current:

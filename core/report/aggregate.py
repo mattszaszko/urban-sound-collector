@@ -26,6 +26,10 @@ from core.report.segment import (
     AcousticEvent,
     energetic_leq,
     prepare_chunks,
+    DEFAULT_MAX_EVENT_CHUNKS,
+    DEFAULT_ROLLING_OFFSET_DB,
+    DEFAULT_ROLLING_WINDOW_S,
+    DEFAULT_THRESHOLD_MODE,
     relabel_rules,
     segment_acoustic_events,
 )
@@ -232,12 +236,15 @@ def apply_report_segmentation_overrides(
     threshold_mode: str | None = None,
     threshold_db: float | None = None,
     l90_offset_db: float | None = None,
+    rolling_offset_db: float | None = None,
     chunk_dbas: list[float] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
     Copy label_map with report-time segmentation overrides.
 
     Threshold modes:
+    - rolling (default): L90 of the previous ~10 min + ``rolling_offset_db`` (default +6),
+      recomputed for every reading so events are sounds that stand out locally
     - absolute: use ``threshold_db`` (default 45)
     - l90_offset: use selection L90 + ``l90_offset_db`` (default +5; may be negative)
     """
@@ -249,9 +256,10 @@ def apply_report_segmentation_overrides(
     min_chunks = cfg_min if min_event_chunks is None else _clamp_nonneg_int(min_event_chunks, cfg_min)
     max_gap = cfg_gap if max_gap_chunks is None else _clamp_nonneg_int(max_gap_chunks, cfg_gap)
 
-    mode = str(threshold_mode or "absolute").strip().lower()
-    if mode not in {"absolute", "l90_offset"}:
-        mode = "absolute"
+    default_mode = str(seg.get("threshold_mode") or DEFAULT_THRESHOLD_MODE)
+    mode = str(threshold_mode or default_mode).strip().lower()
+    if mode not in {"rolling", "absolute", "l90_offset"}:
+        mode = default_mode
 
     l90_used: float | None = None
     offset_used: float | None = None
@@ -278,6 +286,17 @@ def apply_report_segmentation_overrides(
             "threshold_mode": mode,
         }
     )
+    if mode == "rolling":
+        seg["rolling_offset_db"] = round(
+            _as_float(
+                rolling_offset_db,
+                _as_float(seg.get("rolling_offset_db"), DEFAULT_ROLLING_OFFSET_DB),
+            )
+            if rolling_offset_db is not None
+            else _as_float(seg.get("rolling_offset_db"), DEFAULT_ROLLING_OFFSET_DB),
+            2,
+        )
+        seg.setdefault("rolling_window_s", DEFAULT_ROLLING_WINDOW_S)
     if offset_used is not None:
         seg["l90_offset_db"] = round(float(offset_used), 2)
     if l90_used is not None:
@@ -291,6 +310,9 @@ def apply_report_segmentation_overrides(
         "active_dba_threshold": seg["active_dba_threshold"],
         "l90_offset_db": seg.get("l90_offset_db"),
         "l90_db_used": seg.get("l90_db_used"),
+        "rolling_offset_db": seg.get("rolling_offset_db"),
+        "rolling_window_s": seg.get("rolling_window_s"),
+        "max_event_chunks": seg.get("max_event_chunks", DEFAULT_MAX_EVENT_CHUNKS),
     }
     return out_map, meta
 
@@ -317,23 +339,23 @@ def assign_chunk_categories(
     chunks: list[AcousticChunk],
     events: list[AcousticEvent],
     *,
-    threshold_db: float,
     label_map: dict[str, Any] | None = None,
     theme_by_label: dict[str, str] | None = None,
 ) -> list[tuple[str, str | None]]:
-    """``(category, label)`` per chunk, driven by acoustic events.
+    """``(category, label)`` per chunk.
 
     - Inside an event: the event's voted (and rule-adjusted) label and category,
       so every second of a passing truck counts as that truck.
-    - Below the event threshold (or gated) outside events: Quiet background.
-    - Above the threshold but too short to form an event: the chunk's own label.
+    - Outside events: the chunk's own label, so steady background sound (a
+      constant traffic hum) still counts as what it is.
+    - Gate closed: Quiet background.
     Chunks with no usable label end up as ``MACRO_UNCLASSIFIED`` (hidden in charts).
     """
     cfg = label_map or load_label_map()
     themes = theme_by_label if theme_by_label is not None else load_display_theme_map()
     out: list[tuple[str, str | None]] = []
     for chunk in chunks:
-        if chunk.dba < threshold_db or chunk.gated:
+        if chunk.gated:
             out.append((QUIET_BACKGROUND, None))
         elif chunk.vote_label:
             out.append(
@@ -769,6 +791,7 @@ def build_dashboard_report(
     threshold_mode: str | None = None,
     threshold_db: float | None = None,
     l90_offset_db: float | None = None,
+    rolling_offset_db: float | None = None,
     display_db_offset: float = 0.0,
 ) -> dict[str, Any]:
     """
@@ -814,21 +837,16 @@ def build_dashboard_report(
         threshold_mode=threshold_mode,
         threshold_db=threshold_db,
         l90_offset_db=l90_offset_db,
+        rolling_offset_db=rolling_offset_db,
         chunk_dbas=[c.dba for c in all_chunks],
     )
 
     acoustic_events = segment_acoustic_events(
         all_chunks, label_map=label_map, theme_by_label=themes
     )
-    threshold_db = float(
-        (label_map.get("segmentation") or {}).get(
-            "active_dba_threshold", DEFAULT_ACTIVE_DBA_THRESHOLD
-        )
-    )
     assignments = assign_chunk_categories(
         all_chunks,
         acoustic_events,
-        threshold_db=threshold_db,
         label_map=label_map,
         theme_by_label=themes,
     )

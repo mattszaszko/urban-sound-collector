@@ -1417,22 +1417,41 @@ def _slim_event_for_report(event: dict) -> dict:
 
 def _iter_jsonl_events_for_report(path: Path) -> list[dict]:
     """Load JSONL events for reports without bulky spectrum / CLAP payloads."""
-    events: list[dict] = []
-    try:
-        with path.open(encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    raw = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(raw, dict):
-                    events.append(_slim_event_for_report(raw))
-    except OSError:
-        return []
-    return events
+    return list(_stream_report_events(path))
+
+
+class _ReportCancelled(Exception):
+    """The browser went away; stop reading so the Pi isn't busy for nothing."""
+
+
+def _stream_report_events(
+    path: Path,
+    *,
+    on_bytes: Any = None,
+    cancel: threading.Event | None = None,
+) -> Iterator[dict]:
+    """Yield slim report events one line at a time (nothing is kept here)."""
+    pending = 0
+    with path.open("rb") as f:
+        for n, line in enumerate(f):
+            pending += len(line)
+            if n % 2000 == 0:
+                if on_bytes is not None:
+                    on_bytes(pending)
+                    pending = 0
+                if cancel is not None and cancel.is_set():
+                    raise _ReportCancelled()
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                raw = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(raw, dict):
+                yield _slim_event_for_report(raw)
+    if on_bytes is not None and pending:
+        on_bytes(pending)
 
 
 def _report_error_payload(
@@ -1450,6 +1469,10 @@ def _report_error_payload(
     }
 
 
+# Seconds between progress lines while a report builds (keeps the tunnel alive).
+REPORT_HEARTBEAT_S = 3.0
+
+
 def _build_report_ndjson(
     files: list[str],
     *,
@@ -1459,6 +1482,7 @@ def _build_report_ndjson(
     threshold_mode: str | None = None,
     threshold_db: float | None = None,
     l90_offset_db: float | None = None,
+    rolling_offset_db: float | None = None,
 ) -> Iterator[str]:
     """Yield NDJSON progress lines, then a final done/error object."""
 
@@ -1475,10 +1499,13 @@ def _build_report_ndjson(
         }
     )
 
-    recording_events: list[tuple[str, list]] = []
+    # Validate every file first, then stream them straight into the aggregator from a
+    # worker thread while this generator sends a progress line every few seconds.
+    # Nothing holds whole files in memory, and the browser/tunnel never sits idle.
+    paths: list[Path] = []
     total_bytes = 0
     try:
-        for index, name in enumerate(files, start=1):
+        for name in files:
             path = _safe_recordings_path(name)
             if path is None or not path.exists() or not path.is_file():
                 yield _line(
@@ -1490,7 +1517,7 @@ def _build_report_ndjson(
                 )
                 return
             try:
-                size = path.stat().st_size
+                total_bytes += path.stat().st_size
             except OSError as exc:
                 yield _line(
                     _report_error_payload(
@@ -1500,89 +1527,104 @@ def _build_report_ndjson(
                     )
                 )
                 return
-            total_bytes += size
-            yield _line(
-                {
-                    "stage": "loading",
-                    "ok": True,
-                    "message": (
-                        f"Loading {name} ({index}/{total}, "
-                        f"{_format_bytes(size)})…"
-                    ),
-                    "file": name,
-                    "index": index,
-                    "total": total,
-                    "bytes": size,
-                }
-            )
+            paths.append(path)
+
+        progress = {"read": 0, "file": "", "index": 0}
+        progress_lock = threading.Lock()
+        cancel = threading.Event()
+        result: dict[str, Any] = {}
+
+        def _on_bytes(n: int) -> None:
+            with progress_lock:
+                progress["read"] += n
+
+        def _events_for(index: int, path: Path) -> Iterator[dict]:
+            with progress_lock:
+                progress["file"] = path.name
+                progress["index"] = index
+            yield from _stream_report_events(path, on_bytes=_on_bytes, cancel=cancel)
+
+        recording_events = [
+            (path.name, _events_for(i, path)) for i, path in enumerate(paths, start=1)
+        ]
+
+        def _work() -> None:
             try:
-                events = _iter_jsonl_events_for_report(path)
-            except MemoryError:
-                yield _line(
-                    _report_error_payload(
-                        code="oom",
-                        message=(
-                            "The Pi ran out of memory while loading recordings. "
-                            "Select fewer/shorter files and try again."
-                        ),
-                        file=name,
-                    )
+                result["payload"] = build_dashboard_report(
+                    recording_events,
+                    timezone_name=SITE_TIMEZONE,
+                    site_label=SITE_LABEL or None,
+                    min_confidence=min_confidence,
+                    min_event_chunks=min_event_chunks,
+                    max_gap_chunks=max_gap_chunks,
+                    threshold_mode=threshold_mode,
+                    threshold_db=threshold_db,
+                    l90_offset_db=l90_offset_db,
+                    rolling_offset_db=rolling_offset_db,
+                    display_db_offset=float(DISPLAY_DB_OFFSET),
                 )
-                return
-            recording_events.append((path.name, events))
-            yield _line(
-                {
-                    "stage": "loaded",
-                    "ok": True,
-                    "message": f"Loaded {len(events):,} chunks from {name}",
-                    "file": name,
-                    "index": index,
-                    "total": total,
-                    "chunks": len(events),
-                }
-            )
+            except _ReportCancelled:
+                result["cancelled"] = True
+            except MemoryError:
+                result["oom"] = True
+            except Exception as exc:  # noqa: BLE001
+                result["error"] = exc
 
-        yield _line(
-            {
-                "stage": "aggregating",
-                "ok": True,
-                "message": "Computing Leq, timeline, events, and sound diet…",
-                "bytes_total": total_bytes,
-            }
-        )
-
+        worker = threading.Thread(target=_work, name="report-build", daemon=True)
+        started = time.monotonic()
+        worker.start()
         try:
-            payload = build_dashboard_report(
-                recording_events,
-                timezone_name=SITE_TIMEZONE,
-                site_label=SITE_LABEL or None,
-                min_confidence=min_confidence,
-                min_event_chunks=min_event_chunks,
-                max_gap_chunks=max_gap_chunks,
-                threshold_mode=threshold_mode,
-                threshold_db=threshold_db,
-                l90_offset_db=l90_offset_db,
-                display_db_offset=float(DISPLAY_DB_OFFSET),
-            )
-        except MemoryError:
+            while True:
+                worker.join(timeout=REPORT_HEARTBEAT_S)
+                if not worker.is_alive():
+                    break
+                with progress_lock:
+                    read, fname, idx = progress["read"], progress["file"], progress["index"]
+                elapsed = int(time.monotonic() - started)
+                if read < total_bytes:
+                    pct = int(100 * read / total_bytes) if total_bytes else 0
+                    msg = (
+                        f"Reading {fname} ({idx}/{total}) · {pct}% of "
+                        f"{_format_bytes(total_bytes)} · {elapsed} s"
+                    )
+                    stage = "loading"
+                else:
+                    msg = f"Computing levels, events and categories… {elapsed} s"
+                    stage = "aggregating"
+                yield _line(
+                    {
+                        "stage": stage,
+                        "ok": True,
+                        "message": msg,
+                        "bytes_read": read,
+                        "bytes_total": total_bytes,
+                    }
+                )
+        finally:
+            # Runs when the browser disconnects (generator closed) or on error.
+            if worker.is_alive():
+                cancel.set()
+
+        if result.get("oom"):
             yield _line(
                 _report_error_payload(
                     code="oom",
                     message=(
-                        "The Pi ran out of memory while aggregating the report. "
+                        "The Pi ran out of memory while building the report. "
                         "Select fewer/shorter files and try again."
                     ),
                 )
             )
             return
-        except Exception as exc:  # noqa: BLE001
+        if "error" in result:
             yield _line(
                 _report_error_payload(
                     code="aggregate_failed",
-                    message=f"Report aggregation failed: {exc}",
+                    message=f"Report aggregation failed: {result['error']}",
                 )
             )
             return
+        payload = result.get("payload") or {}
 
         if not payload.get("ok", True):
             yield _line(
@@ -2517,10 +2559,11 @@ async def api_recordings_report(request: Request):
         if isinstance(threshold_mode_raw, str) and threshold_mode_raw.strip()
         else None
     )
-    if threshold_mode not in {None, "absolute", "l90_offset"}:
+    if threshold_mode not in {None, "rolling", "absolute", "l90_offset"}:
         threshold_mode = None
     threshold_db = _opt_float(body.get("threshold_db"))
     l90_offset_db = _opt_float(body.get("l90_offset_db"))
+    rolling_offset_db = _opt_float(body.get("rolling_offset_db"))
 
     return StreamingResponse(
         _build_report_ndjson(
@@ -2531,6 +2574,7 @@ async def api_recordings_report(request: Request):
             threshold_mode=threshold_mode,
             threshold_db=threshold_db,
             l90_offset_db=l90_offset_db,
+            rolling_offset_db=rolling_offset_db,
         ),
         media_type="application/x-ndjson",
         headers={

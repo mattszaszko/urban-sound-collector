@@ -1846,14 +1846,17 @@
           <em>Unidentified sound</em>.
         </p>
         <p>
-          <strong>Sound events</strong> are continuous runs of ~1&nbsp;s readings at or
-          above the active dBA threshold, with up to <em>max gap</em> quieter readings
-          bridged inside one event. A time gap or a different recording always ends an
-          event, and events shorter than the minimum length are dropped. The threshold is
-          a fixed dBA value or the selection’s L90 plus an offset (Data settings). Each
-          event is named by the YAMNet label most of its readings agreed on; readings
-          only vote when their label passes its confidence threshold and isn’t ignored
-          (Settings → Sound labels).
+          <strong>Sound events</strong> are sounds that stand out from the local
+          background: runs of ~1&nbsp;s readings at least 6&nbsp;dB above the L90 of the
+          previous 10 minutes (the level exceeded 90% of that time), with up to
+          <em>max gap</em> quieter readings bridged inside one event. A steady hum, such as
+          constant road traffic, raises the background with it, so it doesn’t become one
+          long event; passing trucks, sirens or shouts on top of it do. Events end at a time
+          gap or a different recording, are split after about 3 minutes, and are dropped
+          when shorter than the minimum length. Data settings can switch to a fixed dBA
+          threshold instead. Each event is named by the YAMNet label most of its readings
+          agreed on; readings only vote when their label passes its confidence threshold and
+          isn’t ignored (Settings → Sound labels).
         </p>
         <p>
           <strong>Special rules</strong> correct labels that YAMNet commonly confuses in
@@ -1865,10 +1868,10 @@
           labels, so real rain stays Environmental &amp; Weather.
         </p>
         <p>
-          <strong>What is making the noise?</strong> labels every reading by its event: all
-          seconds of a passing truck count as that truck. Readings below the threshold
-          outside events (or with the gate closed) are <em>Quiet background</em>. Short
-          loud blips that don’t form an event keep their own label. Shares are a
+          <strong>What is making the noise?</strong> labels readings inside an event by the
+          event: all seconds of a passing truck count as that truck. Readings outside events
+          keep their own label, so steady background sound still counts as what it is.
+          Readings with the gate closed are <em>Quiet background</em>. Shares are a
           percentage of <em>all</em> recorded time and are not rescaled: readings with no
           usable label are hidden, so the visible shares can add up to less than 100%. The
           header says how much was hidden. <em>By period</em> splits this into day, evening
@@ -2314,12 +2317,18 @@
           <div class="field-note">Max consecutive below-threshold chunks kept inside one event.</div>
         </div>
         <div style="grid-column:1 / -1">
-          <div style="font-size:.78rem;font-weight:600;margin-bottom:.35rem">Active threshold</div>
+          <div style="font-size:.78rem;font-weight:600;margin-bottom:.35rem">Event threshold</div>
           <div class="radio-group" id="rpt-opt-threshold-mode">
-            <label><input type="radio" name="rpt-threshold-mode" value="absolute" checked> Absolute dBA</label>
-            <label><input type="radio" name="rpt-threshold-mode" value="l90_offset"> L90 + offset</label>
+            <label><input type="radio" name="rpt-threshold-mode" value="rolling" checked> Above recent background (recommended)</label>
+            <label><input type="radio" name="rpt-threshold-mode" value="absolute"> Absolute dBA</label>
+            <label><input type="radio" name="rpt-threshold-mode" value="l90_offset"> Selection L90 + offset</label>
           </div>
-          <div class="report-threshold-fields active" id="rpt-opt-abs-fields">
+          <div class="report-threshold-fields active" id="rpt-opt-rolling-fields">
+            <label for="rpt-opt-rolling-offset">Offset above the last 10 minutes’ L90 (dB)</label>
+            <input type="number" id="rpt-opt-rolling-offset" step="0.5" value="6">
+            <div class="field-note">A sound is an event when it stands this far above the local background, so a steady traffic hum isn’t one long event. Events are split after 3 minutes.</div>
+          </div>
+          <div class="report-threshold-fields" id="rpt-opt-abs-fields">
             <label for="rpt-opt-threshold-db">Absolute threshold (dBA)</label>
             <input type="number" id="rpt-opt-threshold-db" step="0.5" value="45">
             <div class="field-note">Chunk counts as elevated when dBA ≥ this value.</div>
@@ -5764,7 +5773,8 @@ const bulkDeleteCancel = document.getElementById('bulk-delete-cancel');
 const bulkDeleteConfirm = document.getElementById('bulk-delete-confirm');
 const recordingsSelectAll = document.getElementById('recordings-select-all');
 const recordingsTbody = document.getElementById('recordings-tbody');
-const REPORT_OPTIONS_KEY = 'usc-report-options';
+// v2: new default event threshold ("rolling"); older saved choices are ignored once.
+const REPORT_OPTIONS_KEY = 'usc-report-options-v2';
 let recordingsSortKey = 'started';
 let recordingsSortDir = 'desc';
 
@@ -6027,9 +6037,11 @@ async function submitBulkDelete() {
 }
 
 function syncThresholdModeFields() {
-  const mode = (document.querySelector('input[name="rpt-threshold-mode"]:checked') || {}).value || 'absolute';
+  const mode = (document.querySelector('input[name="rpt-threshold-mode"]:checked') || {}).value || 'rolling';
+  const rolling = document.getElementById('rpt-opt-rolling-fields');
   const abs = document.getElementById('rpt-opt-abs-fields');
   const l90 = document.getElementById('rpt-opt-l90-fields');
+  if (rolling) rolling.classList.toggle('active', mode === 'rolling');
   if (abs) abs.classList.toggle('active', mode === 'absolute');
   if (l90) l90.classList.toggle('active', mode === 'l90_offset');
 }
@@ -6039,17 +6051,20 @@ function readReportOptionsFromForm() {
   const gapEl = document.getElementById('rpt-opt-max-gap');
   const thrEl = document.getElementById('rpt-opt-threshold-db');
   const offEl = document.getElementById('rpt-opt-l90-offset');
-  const mode = (document.querySelector('input[name="rpt-threshold-mode"]:checked') || {}).value || 'absolute';
+  const rollEl = document.getElementById('rpt-opt-rolling-offset');
+  const mode = (document.querySelector('input[name="rpt-threshold-mode"]:checked') || {}).value || 'rolling';
   const minEvent = Math.max(0, parseInt(minEl && minEl.value, 10));
   const maxGap = Math.max(0, parseInt(gapEl && gapEl.value, 10));
   const thresholdDb = Number(thrEl && thrEl.value);
   const l90Offset = Number(offEl && offEl.value);
+  const rollingOffset = Number(rollEl && rollEl.value);
   return {
     min_event_chunks: Number.isFinite(minEvent) ? minEvent : 2,
     max_gap_chunks: Number.isFinite(maxGap) ? maxGap : 2,
-    threshold_mode: mode === 'l90_offset' ? 'l90_offset' : 'absolute',
+    threshold_mode: ['rolling', 'absolute', 'l90_offset'].includes(mode) ? mode : 'rolling',
     threshold_db: Number.isFinite(thresholdDb) ? thresholdDb : 45,
     l90_offset_db: Number.isFinite(l90Offset) ? l90Offset : 5,
+    rolling_offset_db: Number.isFinite(rollingOffset) ? rollingOffset : 6,
   };
 }
 
@@ -6063,7 +6078,11 @@ function applyReportOptionsToForm(opts) {
   if (gapEl && opts.max_gap_chunks != null) gapEl.value = String(opts.max_gap_chunks);
   if (thrEl && opts.threshold_db != null) thrEl.value = String(opts.threshold_db);
   if (offEl && opts.l90_offset_db != null) offEl.value = String(opts.l90_offset_db);
-  const mode = opts.threshold_mode === 'l90_offset' ? 'l90_offset' : 'absolute';
+  const rollEl = document.getElementById('rpt-opt-rolling-offset');
+  if (rollEl && opts.rolling_offset_db != null) rollEl.value = String(opts.rolling_offset_db);
+  const mode = ['rolling', 'absolute', 'l90_offset'].includes(opts.threshold_mode)
+    ? opts.threshold_mode
+    : 'rolling';
   document.querySelectorAll('input[name="rpt-threshold-mode"]').forEach((el) => {
     el.checked = el.value === mode;
   });
@@ -6091,22 +6110,28 @@ function reportOptionsFromQuery() {
   }
   const minEvent = Math.max(0, parseInt(q.get('min_event_chunks') || '2', 10));
   const maxGap = Math.max(0, parseInt(q.get('max_gap_chunks') || '2', 10));
-  const mode = q.get('threshold_mode') === 'l90_offset' ? 'l90_offset' : 'absolute';
+  const qMode = q.get('threshold_mode');
+  const mode = ['rolling', 'absolute', 'l90_offset'].includes(qMode) ? qMode : 'rolling';
   const thresholdDb = Number(q.get('threshold_db') || '45');
   const l90Offset = Number(q.get('l90_offset_db') || '5');
+  const rollingOffset = Number(q.get('rolling_offset_db') || '6');
   return {
     min_event_chunks: Number.isFinite(minEvent) ? minEvent : 2,
     max_gap_chunks: Number.isFinite(maxGap) ? maxGap : 2,
     threshold_mode: mode,
     threshold_db: Number.isFinite(thresholdDb) ? thresholdDb : 45,
     l90_offset_db: Number.isFinite(l90Offset) ? l90Offset : 5,
+    rolling_offset_db: Number.isFinite(rollingOffset) ? rollingOffset : 6,
   };
 }
 
 function currentReportOptions() {
   return reportOptionsFromQuery()
     || readReportOptionsFromForm()
-    || { min_event_chunks: 2, max_gap_chunks: 2, threshold_mode: 'absolute', threshold_db: 45, l90_offset_db: 5 };
+    || {
+      min_event_chunks: 2, max_gap_chunks: 2, threshold_mode: 'rolling',
+      threshold_db: 45, l90_offset_db: 5, rolling_offset_db: 6,
+    };
 }
 
 (function initReportOptionsUi() {
@@ -6118,7 +6143,7 @@ function currentReportOptions() {
       persistReportOptions(readReportOptionsFromForm());
     });
   });
-  ['rpt-opt-min-event', 'rpt-opt-max-gap', 'rpt-opt-threshold-db', 'rpt-opt-l90-offset'].forEach((id) => {
+  ['rpt-opt-min-event', 'rpt-opt-max-gap', 'rpt-opt-threshold-db', 'rpt-opt-l90-offset', 'rpt-opt-rolling-offset'].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.addEventListener('change', () => persistReportOptions(readReportOptionsFromForm()));
@@ -6158,6 +6183,7 @@ if (generateReportBtn) {
     params.set('threshold_mode', opts.threshold_mode);
     params.set('threshold_db', String(opts.threshold_db));
     params.set('l90_offset_db', String(opts.l90_offset_db));
+    if (opts.rolling_offset_db != null) params.set('rolling_offset_db', String(opts.rolling_offset_db));
     window.location.href = `/report?${params.toString()}`;
   });
 }
@@ -6722,9 +6748,13 @@ function renderBudgetMeta(meta, budget) {
   if (!el) return;
   const seg = (meta && meta.segmentation) || {};
   const opts = (meta && meta.report_options) || {};
-  const mode = opts.threshold_mode || seg.threshold_mode || 'absolute';
+  const mode = opts.threshold_mode || seg.threshold_mode || 'rolling';
   let thrLine;
-  if (mode === 'l90_offset') {
+  if (mode === 'rolling') {
+    const off = opts.rolling_offset_db ?? seg.rolling_offset_db ?? 6;
+    const capMin = Math.round(((opts.max_event_chunks ?? seg.max_event_chunks ?? 180) * 0.975) / 60);
+    thrLine = `Events: ${Number(off).toFixed(1)} dB above the last 10 min’s L90 · split after ${capMin} min`;
+  } else if (mode === 'l90_offset') {
     const l90 = opts.l90_db_used != null ? opts.l90_db_used : seg.l90_db_used;
     const off = opts.l90_offset_db != null ? opts.l90_offset_db : seg.l90_offset_db;
     thrLine = `Active threshold L90${l90 != null ? ` ${Number(l90).toFixed(1)}` : ''} + ${Number(off).toFixed(1)} = ${Number(opts.active_dba_threshold ?? seg.active_dba_threshold).toFixed(1)} dBA`;
@@ -7607,6 +7637,7 @@ async function loadDashboardReport(files) {
         threshold_mode: opts.threshold_mode,
         threshold_db: opts.threshold_db,
         l90_offset_db: opts.l90_offset_db,
+        rolling_offset_db: opts.rolling_offset_db,
       }),
     });
   } catch (err) {

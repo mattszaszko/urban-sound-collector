@@ -432,7 +432,9 @@ class EventCategoryTests(unittest.TestCase):
         clear_label_map_cache()
 
     def _report(self, events: list[dict]) -> dict:
-        return build_dashboard_report([("ev.jsonl", events)], timezone_name="Europe/Amsterdam")
+        return build_dashboard_report(
+            [("ev.jsonl", events)], timezone_name="Europe/Amsterdam", threshold_mode="absolute"
+        )
 
     def test_event_label_covers_all_its_seconds(self) -> None:
         base = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
@@ -441,8 +443,9 @@ class EventCategoryTests(unittest.TestCase):
         events += [_evt(5 + i, dba=40.0, label="Speech", base=base) for i in range(5)]
         report = self._report(events)
         rows = {r["category"]: r["pct"] for r in report["zone_c"]["time_budget"]["total"]}
-        # 5 loud seconds = one Vehicle event; 5 quiet seconds = Quiet background.
-        self.assertEqual(rows, {"Traffic & Transit": 50.0, "Quiet background": 50.0})
+        # 5 loud seconds = one Vehicle event (Speech/Bird inside it count as traffic);
+        # the 5 quieter Speech seconds outside the event keep their own label.
+        self.assertEqual(rows, {"Traffic & Transit": 50.0, "Human & Community": 50.0})
         ev = report["zone_c"]["sound_events"]
         self.assertEqual(ev["total"], 1)
         self.assertEqual(ev["categories"][0]["category"], "Traffic & Transit")
@@ -470,6 +473,45 @@ class EventCategoryTests(unittest.TestCase):
         events = [_evt(i, dba=80.0, label="Vehicle", conf=0.05, base=base) for i in range(3)]
         report = self._report(events)
         self.assertEqual(report["zone_a"]["top_disturbances"][0]["category"], "Unidentified sound")
+
+
+class RollingEventTests(unittest.TestCase):
+    """Default event detection: stand out from the previous 10 minutes' L90."""
+
+    def setUp(self) -> None:
+        clear_label_map_cache()
+
+    def test_steady_hum_is_not_one_giant_event(self) -> None:
+        base = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
+        events = []
+        for i in range(3 * 3600):  # 3 h of 55–57 dBA road hum
+            loud = i % 300 in range(150, 160)  # a 10 s truck every 5 minutes
+            events.append(_evt(i, dba=72.0 if loud else 55.0 + (i % 3), label="Vehicle", base=base))
+        report = build_dashboard_report([("hum.jsonl", events)], timezone_name="Europe/Amsterdam")
+        ev = report["zone_c"]["sound_events"]
+        self.assertGreaterEqual(ev["total"], 30)
+        self.assertLessEqual(ev["longest"][0]["duration_s"], 15)
+        # The hum still counts as traffic, second by second.
+        rows = {r["category"]: r["pct"] for r in report["zone_c"]["time_budget"]["total"]}
+        self.assertGreater(rows["Traffic & Transit"], 95.0)
+
+    def test_long_runs_are_capped(self) -> None:
+        base = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
+        events = [_evt(i, dba=40.0, base=base) for i in range(120)]
+        events += [_evt(120 + i, dba=70.0, base=base) for i in range(400)]
+        report = build_dashboard_report([("cap.jsonl", events)], timezone_name="Europe/Amsterdam")
+        longest = report["zone_c"]["sound_events"]["longest"][0]["duration_s"]
+        self.assertLessEqual(longest, 181)
+
+    def test_gated_seconds_are_quiet_background(self) -> None:
+        base = datetime(2026, 1, 15, 8, 0, tzinfo=timezone.utc)
+        events = [
+            {**_evt(i, dba=38.0, base=base), "yamnet_preprocess": {"gated": True}, "top_label": "gated"}
+            for i in range(10)
+        ]
+        report = build_dashboard_report([("q.jsonl", events)], timezone_name="Europe/Amsterdam")
+        rows = {r["category"]: r["pct"] for r in report["zone_c"]["time_budget"]["total"]}
+        self.assertEqual(rows, {"Quiet background": 100.0})
 
 if __name__ == "__main__":
     unittest.main()

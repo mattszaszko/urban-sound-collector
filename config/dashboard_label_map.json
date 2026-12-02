@@ -54,9 +54,13 @@
     "Domestic / interior"
   ],
   "segmentation": {
+    "threshold_mode": "rolling",
+    "rolling_window_s": 600.0,
+    "rolling_offset_db": 6.0,
     "active_dba_threshold": 45.0,
     "max_gap_chunks": 2,
-    "min_event_chunks": 2
+    "min_event_chunks": 2,
+    "max_event_chunks": 180
   },
   "relabel_rules": [
     {

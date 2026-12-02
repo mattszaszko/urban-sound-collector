@@ -11,7 +11,14 @@ from core.report.segment import (
     prepare_chunks,
     segment_acoustic_events,
 )
-from core.report.votes import clear_label_map_cache, vote_label_for_event
+from core.report.votes import clear_label_map_cache, load_label_map, vote_label_for_event
+
+
+
+def _abs_map() -> dict:
+    """Label map with the fixed 45 dBA threshold these mechanics tests assume."""
+    cfg = load_label_map()
+    return {**cfg, "segmentation": {**cfg["segmentation"], "threshold_mode": "absolute"}}
 
 
 def _chunk(
@@ -48,7 +55,7 @@ class SegmentAcousticEventsTests(unittest.TestCase):
         labels = ["Wind", "Vehicle", "Vehicle horn, car horn, honking", "Vehicle"]
         events = [_chunk(i, dba=60.0, label=labels[i]) for i in range(4)]
         chunks = self._prepare(events)
-        segs = segment_acoustic_events(chunks)
+        segs = segment_acoustic_events(chunks, label_map=_abs_map())
         self.assertEqual(len(segs), 1)
         self.assertEqual(segs[0].chunk_count, 4)
 
@@ -62,7 +69,7 @@ class SegmentAcousticEventsTests(unittest.TestCase):
             _chunk(4, dba=57.0, label="Vehicle"),
         ]
         chunks = self._prepare(events)
-        segs = segment_acoustic_events(chunks)
+        segs = segment_acoustic_events(chunks, label_map=_abs_map())
         self.assertEqual(len(segs), 1, "1s quiet dip must not split the event")
         self.assertGreaterEqual(segs[0].bridged_gap_chunks, 1)
 
@@ -77,7 +84,7 @@ class SegmentAcousticEventsTests(unittest.TestCase):
             _chunk(6, dba=57.0, label="Vehicle"),
         ]
         chunks = self._prepare(events)
-        segs = segment_acoustic_events(chunks)
+        segs = segment_acoustic_events(chunks, label_map=_abs_map())
         self.assertEqual(len(segs), 2)
 
     def test_tire_hiss_override_on_wind_majority(self) -> None:
@@ -88,7 +95,7 @@ class SegmentAcousticEventsTests(unittest.TestCase):
             _chunk(3, dba=57.0, label="Wind"),
         ]
         chunks = self._prepare(events)
-        segs = segment_acoustic_events(chunks)
+        segs = segment_acoustic_events(chunks, label_map=_abs_map())
         self.assertEqual(len(segs), 1)
         self.assertEqual(segs[0].resolved_label, "Vehicle / Tire Rolling")
         self.assertEqual(segs[0].macro, "Traffic & Transit")
@@ -137,7 +144,7 @@ class RelabelRuleTests(unittest.TestCase):
 
     def _segs(self, labels: list[str], dba: float = 60.0):
         events = [_chunk(i, dba=dba, label=lab) for i, lab in enumerate(labels)]
-        return segment_acoustic_events(prepare_chunks(events, zone=self.zone))
+        return segment_acoustic_events(prepare_chunks(events, zone=self.zone), label_map=_abs_map())
 
     def test_tire_hiss_needs_loud_event(self) -> None:
         segs = self._segs(["Wind", "Wind", "Wind"], dba=50.0)
@@ -180,7 +187,7 @@ class EventBoundaryTests(unittest.TestCase):
         events = [_chunk(i, dba=60.0) for i in range(3)] + [
             _chunk(600 + i, dba=60.0) for i in range(3)
         ]
-        segs = segment_acoustic_events(prepare_chunks(events, zone=self.zone))
+        segs = segment_acoustic_events(prepare_chunks(events, zone=self.zone), label_map=_abs_map())
         self.assertEqual(len(segs), 2)
         self.assertEqual((segs[1].start_index, segs[1].end_index), (3, 5))
 
@@ -193,10 +200,32 @@ class EventBoundaryTests(unittest.TestCase):
             _chunk(4, dba=40.0),
             _chunk(5, dba=40.0),
         ]
-        segs = segment_acoustic_events(prepare_chunks(events, zone=self.zone))
+        segs = segment_acoustic_events(prepare_chunks(events, zone=self.zone), label_map=_abs_map())
         self.assertEqual(len(segs), 1)
         self.assertEqual((segs[0].start_index, segs[0].end_index), (1, 2))
         self.assertEqual(segs[0].chunk_count, 2)
+
+
+class RollingThresholdTests(unittest.TestCase):
+    def test_threshold_follows_background(self) -> None:
+        from core.report.segment import rolling_thresholds
+
+        zone = ZoneInfo("Europe/Amsterdam")
+        events = [_chunk(i, dba=50.0 + (i % 5)) for i in range(200)]
+        chunks = prepare_chunks(events, zone=zone)
+        thr = rolling_thresholds(chunks, window_chunks=100, offset_db=6.0)
+        # Background L90 of 50..54 cycling is 50 → threshold 56.
+        self.assertEqual(thr[150], 56.0)
+        # First chunk has no history: threshold sits above its own level.
+        self.assertEqual(thr[0], chunks[0].dba + 6.0)
+
+    def test_window_restarts_after_gap(self) -> None:
+        from core.report.segment import rolling_thresholds
+
+        zone = ZoneInfo("Europe/Amsterdam")
+        events = [_chunk(i, dba=70.0) for i in range(60)] + [_chunk(1000, dba=40.0)]
+        thr = rolling_thresholds(prepare_chunks(events, zone=zone), window_chunks=600, offset_db=6.0)
+        self.assertEqual(thr[-1], 46.0)
 
 if __name__ == "__main__":
     unittest.main()
