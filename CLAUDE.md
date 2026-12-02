@@ -50,7 +50,7 @@ Known limitation: opening Inspect on a long, still-running recording re-parses t
 - **Top 3 disturbances** render at the bottom of "What is making the noise?" (Zone C), below the time-budget charts, not in the executive summary.
 - The comfort A–E scoring (`comfort.py`) is separate from the lived-experience badges; don't merge them.
 - Branding is "noiserisk" with a Beta badge; assets are in `web/static/`.
-- Time zone for reports comes from `SITE_TIMEZONE` (default `Europe/Amsterdam`); day = 07:00–21:59, night = 22:00–06:59 in the time budget, while Lden uses EU periods (day 07–19, evening 19–23, night 23–07).
+- Time zone for reports comes from `SITE_TIMEZONE` (default `Europe/Amsterdam`); every report module uses the EU periods from `core/report/periods.py` (day 07–19, evening 19–23, night 23–07; "daytime" = 07–23). Sleep/WHO night verdicts and Lden require coverage (a full night = ≥ 6 h of 23–07; Lden needs ≥ 75% of each period) and are never extrapolated from partial data.
 
 ## Workflow preferences
 

@@ -684,6 +684,7 @@
   @media(min-width:640px){
     .report-options-grid{grid-template-columns:1fr 1fr}
     .report-pie-wrap.dual{grid-template-columns:1fr 1fr}
+    .report-pie-wrap.triple{grid-template-columns:1fr 1fr 1fr}
     .report-pie-box{height:240px}
   }
   .takeaway-box{margin-top:0;padding:.9rem 1rem;border:1px solid var(--border);
@@ -767,6 +768,9 @@
   .lived-who-row.exceeds .lived-who-metric.delta .wv{color:#b91c1c}
   html[data-theme="dark"] .lived-who-row.meets .lived-who-metric.delta .wv{color:#86efac}
   html[data-theme="dark"] .lived-who-row.exceeds .lived-who-metric.delta .wv{color:#fca5a5}
+  .lived-events{font-size:.72rem;color:var(--text);line-height:1.4}
+  .lived-events .lived-events-note{color:var(--muted)}
+  .lived-basis{margin:0 0 .6rem;font-size:.72rem;color:var(--muted)}
   .lived-card .lived-summary{margin:0;font-size:.76rem;color:var(--muted);line-height:1.4}
   #rpt-zone-c-disturbances{margin:.95rem 0 0}
   #rpt-zone-c-disturbances:empty{display:none}
@@ -871,6 +875,11 @@
                               justify-content:space-between;gap:.35rem .75rem}
   .typical-card .typical-hero .v{font-size:1.55rem;font-weight:750;letter-spacing:-.02em;
                                  margin:0;font-variant-numeric:tabular-nums}
+  .typical-card .typical-split{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}
+  .typical-card .typical-split .tk{font-size:.62rem;text-transform:uppercase;letter-spacing:.05em;
+                                  color:var(--muted);font-weight:600}
+  .typical-card .typical-split .v{font-size:1.45rem;font-weight:750;letter-spacing:-.02em;
+                                  margin:.1rem 0 0;font-variant-numeric:tabular-nums}
   .typical-card .typical-sounds-like{font-size:.78rem;color:var(--muted);line-height:1.35}
   .typical-card .typical-sounds-like em{font-style:normal;color:var(--text);font-weight:600}
   .typical-card .typical-range{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}
@@ -1697,7 +1706,7 @@
       <h2>What is making the noise?</h2>
       <div class="report-view-toggle" role="group" aria-label="Time budget view">
         <button type="button" class="report-view-btn active" data-budget-view="total" id="rpt-budget-view-total">Total</button>
-        <button type="button" class="report-view-btn" data-budget-view="daynight" id="rpt-budget-view-daynight">Day &amp; night</button>
+        <button type="button" class="report-view-btn" data-budget-view="daynight" id="rpt-budget-view-daynight">By period</button>
         <button type="button" class="report-view-btn" data-budget-view="hourly" id="rpt-budget-view-hourly">By hour</button>
       </div>
     </div>
@@ -1714,12 +1723,18 @@
       </div>
     </div>
     <div id="rpt-budget-daynight">
-      <div class="overview-chart-note">Day (07:00–21:59) vs night (22:00–06:59) local time</div>
-      <div class="report-pie-wrap dual">
+      <div class="overview-chart-note">Day (07:00–18:59), evening (19:00–22:59) and night (23:00–06:59) local time</div>
+      <div class="report-pie-wrap triple">
         <div class="report-pie-panel">
           <h3>Day</h3>
           <div class="report-pie-box">
             <canvas id="report-budget-day-chart" aria-label="Day time budget pie"></canvas>
+          </div>
+        </div>
+        <div class="report-pie-panel">
+          <h3>Evening</h3>
+          <div class="report-pie-box">
+            <canvas id="report-budget-evening-chart" aria-label="Evening time budget pie"></canvas>
           </div>
         </div>
         <div class="report-pie-panel">
@@ -1747,6 +1762,21 @@
           and optional YAMNet / gate metadata.
         </p>
         <p>
+          <strong>Periods.</strong> The report follows the EU periods in local time:
+          day 07:00–18:59, evening 19:00–22:59 and night 23:00–06:59. <em>Daytime</em>
+          means day plus evening (07:00–22:59).
+        </p>
+        <p>
+          <strong>Typical level</strong> (top of the report) is the <em>median</em>
+          (L50) of the ~1&nbsp;s dBA readings, shown separately for daytime and night:
+          half of that period was quieter than this, half was louder. It is not an
+          average, so a few very loud moments barely move it. <em>Quiet moments</em>
+          (L90) is the level exceeded 90% of the time across the whole selection, roughly
+          the background when nothing in particular is happening; <em>Louder spikes</em>
+          (L10) is the level exceeded only 10% of the time. The <em>Sounds like</em>
+          comparison is based on the daytime typical level.
+        </p>
+        <p>
           <strong>Soundscape briefing</strong> (Executive summary) is a deterministic
           text summary from comfort grade, L50/L90/L10, typical-day peak hours,
           time-budget macros, night L<sub>eq</sub>, and the loudest Top&nbsp;3 peak —
@@ -1757,10 +1787,20 @@
           into sleep, home-office, and baby-rest stories using fixed Dutch façade
           assumptions (−30&nbsp;dB windows closed, −15&nbsp;dB open) — estimates, not measured
           indoor levels. Each card shows estimated indoor levels with windows closed and
-          open for its period. Sleep uses outdoor night L<sub>eq</sub>; daytime/annoyance
-          framing uses EU L<sub>den</sub> internally (the dashboard never displays
-          L<sub>den</sub>). A fourth card compares outdoor night (≤45&nbsp;dBA) and
-          around-the-clock (≤53&nbsp;dBA) levels to WHO road-traffic guidelines.
+          open for its period. Sleep uses the outdoor night L<sub>eq</sub> of
+          <em>full nights</em> only: a night counts when at least 6&nbsp;h between 23:00
+          and 07:00 was recorded, so a short evening recording never produces a sleep
+          verdict. Sleep also counts <em>loud peaks per night</em>: separate moments
+          (more than 30&nbsp;s apart) whose LAFmax reaches 60&nbsp;dBA outdoors (about
+          45&nbsp;dBA indoors with windows open) or 75&nbsp;dBA (windows closed). WHO
+          advises that indoor peaks of 45&nbsp;dBA should not happen more than 10–15
+          times a night, so more than 15 lowers the sleep verdict even when the
+          average is low. The baby card uses the loudest peak of those same nights.
+          Home office uses a day–evening–night average (evening +5&nbsp;dB, night
+          +10&nbsp;dB) when day, evening and night are each at least 75% covered,
+          otherwise the 07:00–19:00 day level. A fourth card compares outdoor night
+          (≤45&nbsp;dBA) and around-the-clock (≤53&nbsp;dBA) levels to WHO road-traffic
+          guidelines; each comparison only appears when its coverage is sufficient.
         </p>
         <p>
           <strong>Top 3 disturbances</strong> (loudest moments) appear under
@@ -1772,7 +1812,7 @@
           <em>Relative silence</em>; otherwise the chunk’s eligible YAMNet label is mapped
           to a macro category (Traffic &amp; Transit, Human &amp; Community, and so on).
           Shares are duration-weighted (chunk count × ~1&nbsp;s), including silence.
-          Day is 07:00–21:59 local time; night is 22:00–06:59.
+          The <em>By period</em> view splits them into day, evening and night.
         </p>
         <p>
           <strong>Acoustic events</strong> are continuous runs of chunks at or above the
@@ -1795,12 +1835,12 @@
         </p>
         <p>
           1) <em>Nighttime sound floor</em> (max −40): energetic L<sub>eq</sub> of night
-          chunks (22:00–06:59). Subtract 2 points for every dBA above 40.
+          chunks (23:00–06:59). Subtract 2 points for every dBA above 40.
           Example: 48&nbsp;dBA → −16.
         </p>
         <p>
-          2) <em>Daytime baseline</em> (max −35): median (L50) of day chunks
-          (07:00–21:59). Subtract 1.5 points for every dBA above 45.
+          2) <em>Daytime baseline</em> (max −35): median (L50) of daytime chunks
+          (07:00–22:59). Subtract 1.5 points for every dBA above 45.
           Example: 54&nbsp;dBA → −13.5.
         </p>
         <p>
@@ -2458,7 +2498,8 @@ function refreshChartsForColorMode() {
     applyChartScaleColors(reportHourlyChart);
     reportHourlyChart.update('none');
   }
-  [reportBudgetTotalChart, reportBudgetDayChart, reportBudgetNightChart, reportBudgetHourlyChart]
+  [reportBudgetTotalChart, reportBudgetDayChart, reportBudgetEveningChart,
+   reportBudgetNightChart, reportBudgetHourlyChart]
     .filter(Boolean)
     .forEach((chart) => {
       applyBudgetDatasetColors(chart);
@@ -2512,6 +2553,7 @@ let overviewChart = null;
 let reportHourlyChart = null;
 let reportBudgetTotalChart = null;
 let reportBudgetDayChart = null;
+let reportBudgetEveningChart = null;
 let reportBudgetNightChart = null;
 let reportBudgetHourlyChart = null;
 let reportDisturbanceCharts = [];
@@ -6048,6 +6090,17 @@ function livedLevelsHtml(dim) {
   </div>`;
 }
 
+function livedNightEventsHtml(ev) {
+  if (!ev) return '';
+  const fmt = (v) => (Number.isInteger(v) ? String(v) : Number(v).toFixed(1));
+  const nights = ev.nights > 1 ? ` (avg of ${ev.nights} nights)` : '';
+  return `<div class="lived-events">
+    Loud peaks per night${nights}: <strong>${fmt(ev.per_night_open)}</strong> windows open,
+    <strong>${fmt(ev.per_night_closed)}</strong> closed.
+    <span class="lived-events-note">WHO advice: at most ${ev.guideline_min}–${ev.guideline_max}.</span>
+  </div>`;
+}
+
 function renderLivedExperience(lived) {
   const el = document.getElementById('rpt-lived-experience');
   if (!el) return;
@@ -6072,6 +6125,7 @@ function renderLivedExperience(lived) {
       </div>
       <span class="lived-badge tone-${tone}">${livedBadgeIcon(tone)}${escapeHtml(badge.label || '')}</span>
       ${livedLevelsHtml(dim)}
+      ${livedNightEventsHtml(dim.night_events)}
       <p class="lived-summary">${escapeHtml(dim.summary || '')}</p>
     </article>`;
   }).join('');
@@ -6082,6 +6136,7 @@ function renderLivedExperience(lived) {
   el.innerHTML =
     `<div class="lived-k">${escapeHtml(lived.title || 'Lived Experience & Health Impact')}</div>` +
     `<p class="lived-intro">${escapeHtml(lived.intro || '')}</p>` +
+    (lived.basis ? `<p class="lived-basis">${escapeHtml(lived.basis)}</p>` : '') +
     warn +
     `<div class="lived-grid">${cards}</div>`;
 }
@@ -6173,12 +6228,21 @@ function renderTypicalLevelCard(zoneA) {
   const context = soundsLike
     ? `<div class="typical-sounds-like">Sounds like: <em>${soundsLike}</em></div>`
     : '';
+  const typical = zoneA.typical || {};
+  const dayL50 = typical.daytime ? typical.daytime.l50_db : null;
+  const nightL50 = typical.night ? typical.night.l50_db : null;
+  const hero = (dayL50 != null || nightL50 != null)
+    ? `<div class="typical-split">
+        <div><div class="tk">Daytime</div><div class="v">${fmtReportDb(dayL50)}</div></div>
+        <div><div class="tk">Night</div><div class="v">${fmtReportDb(nightL50)}</div></div>
+      </div>${context}`
+    : `<div class="typical-hero">
+        <div class="v">${fmtReportDb(zoneA.l50_db)}</div>
+        ${context}
+      </div>`;
   return `<div class="impact-card typical-card">
     <div class="k">Typical level</div>
-    <div class="typical-hero">
-      <div class="v">${fmtReportDb(zoneA.l50_db)}</div>
-      ${context}
-    </div>
+    ${hero}
     ${range}
   </div>`;
 }
@@ -6230,6 +6294,7 @@ function setReportBudgetView(view) {
     if (next === 'total') playBudgetChartIntro(reportBudgetTotalChart);
     if (next === 'daynight') {
       playBudgetChartIntro(reportBudgetDayChart);
+      playBudgetChartIntro(reportBudgetEveningChart);
       playBudgetChartIntro(reportBudgetNightChart);
     }
     if (next === 'hourly') playBudgetChartIntro(reportBudgetHourlyChart);
@@ -6370,6 +6435,9 @@ function renderTimeBudget(zoneC, meta) {
   );
   reportBudgetDayChart = upsertPieChart(
     reportBudgetDayChart, 'report-budget-day-chart', budget.day || []
+  );
+  reportBudgetEveningChart = upsertPieChart(
+    reportBudgetEveningChart, 'report-budget-evening-chart', budget.evening || []
   );
   reportBudgetNightChart = upsertPieChart(
     reportBudgetNightChart, 'report-budget-night-chart', budget.night || []

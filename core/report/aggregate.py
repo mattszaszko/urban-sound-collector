@@ -12,6 +12,15 @@ from core.report.copy import build_takeaway
 from core.report.comfort import build_comfort_rating
 from core.report.lived_experience import build_lived_experience
 from core.report.macros import label_to_macro
+from core.report.periods import (
+    DAYTIME_HOURS,
+    NIGHT_HOURS,
+    PERIOD_DAY,
+    PERIOD_EVENING,
+    PERIOD_NIGHT,
+    coverage_summary,
+    period_for_hour,
+)
 from core.report.segment import (
     AcousticChunk,
     AcousticEvent,
@@ -27,8 +36,6 @@ from core.report.timeutil import (
 )
 from core.report.votes import MACRO_UNCLASSIFIED, load_display_theme_map, load_label_map
 
-NIGHT_HOURS = {22, 23, 0, 1, 2, 3, 4, 5, 6}
-DAY_HOURS = set(range(7, 22))
 RELATIVE_SILENCE = "Relative silence"
 DEFAULT_ACTIVE_DBA_THRESHOLD = 45.0
 DEFAULT_L90_OFFSET_DB = 5.0
@@ -428,7 +435,9 @@ def build_time_budget(
 
     total_s: Counter[str] = Counter()
     day_s: Counter[str] = Counter()
+    evening_s: Counter[str] = Counter()
     night_s: Counter[str] = Counter()
+    by_period = {PERIOD_DAY: day_s, PERIOD_EVENING: evening_s, PERIOD_NIGHT: night_s}
     hour_counters: dict[datetime, Counter[str]] = {}
 
     def _hour_floor(dt: datetime) -> datetime:
@@ -439,10 +448,7 @@ def build_time_budget(
             chunk, label_map=cfg, theme_by_label=themes
         )
         total_s[cat] += chunk_dur
-        if chunk.dt_local.hour in NIGHT_HOURS:
-            night_s[cat] += chunk_dur
-        else:
-            day_s[cat] += chunk_dur
+        by_period[period_for_hour(chunk.dt_local.hour)][cat] += chunk_dur
         key = _hour_floor(chunk.dt_local)
         hour_counters.setdefault(key, Counter())[cat] += chunk_dur
 
@@ -470,7 +476,7 @@ def build_time_budget(
                 "label": cur.strftime("%d %b %H:%M"),
                 "date_short": cur.strftime("%d %b"),
                 "hour": hour,
-                "period": "night" if hour in NIGHT_HOURS else "day",
+                "period": period_for_hour(hour),
                 "seconds_total": round(hour_total, 1),
                 "shares": rows,
             }
@@ -478,17 +484,22 @@ def build_time_budget(
 
     categories = _category_order(
         cfg,
-        set(total_s.keys()) | set(day_s.keys()) | set(night_s.keys()),
+        set(total_s.keys())
+        | set(day_s.keys())
+        | set(evening_s.keys())
+        | set(night_s.keys()),
     )
     return {
         "chunk_duration_s": chunk_dur,
         "categories": categories,
         "total": _budget_rows(total_s, label_map=cfg),
         "day": _budget_rows(day_s, label_map=cfg),
+        "evening": _budget_rows(evening_s, label_map=cfg),
         "night": _budget_rows(night_s, label_map=cfg),
         "hourly": hourly,
         "seconds_total": round(float(sum(total_s.values())), 1),
         "seconds_day": round(float(sum(day_s.values())), 1),
+        "seconds_evening": round(float(sum(evening_s.values())), 1),
         "seconds_night": round(float(sum(night_s.values())), 1),
     }
 
@@ -500,7 +511,7 @@ def build_hourly_profile(chunks: list[AcousticChunk]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for hour in range(24):
         members = buckets[hour]
-        period = "night" if hour in NIGHT_HOURS else "day"
+        period = period_for_hour(hour)
         stats = _bucket_loudness_stats(members)
         out.append(
             {
@@ -554,7 +565,7 @@ def build_timeline_profile(chunks: list[AcousticChunk]) -> list[dict[str, Any]]:
                 "label": cur.strftime("%d %b %H:%M"),
                 "date_short": cur.strftime("%d %b"),
                 "hour": hour,
-                "period": "night" if hour in NIGHT_HOURS else "day",
+                "period": period_for_hour(hour),
                 **stats,
             }
         )
@@ -654,6 +665,16 @@ def build_dashboard_report(
     dbas = [c.dba for c in all_chunks]
     leq = energetic_leq(dbas)
     percentiles = _level_percentiles(dbas)
+    daytime_pct = _level_percentiles(
+        [c.dba for c in all_chunks if c.dt_local.hour in DAYTIME_HOURS]
+    )
+    night_pct = _level_percentiles(
+        [c.dba for c in all_chunks if c.dt_local.hour in NIGHT_HOURS]
+    )
+    context_level = next(
+        (v for v in (daytime_pct["l50_db"], percentiles["l50_db"], leq) if v is not None),
+        None,
+    )
     top_disturbances = top_peak_disturbances(
         all_chunks,
         label_map=label_map,
@@ -693,12 +714,16 @@ def build_dashboard_report(
         "date_end": date_end,
         "header_line": header_line,
         "leq_db": leq,
-        "leq_context": leq_context(
-            percentiles["l50_db"] if percentiles["l50_db"] is not None else leq
-        ),
+        # "Sounds like" follows the daytime typical level (falls back to 24 h).
+        "leq_context": leq_context(context_level),
         "l10_db": percentiles["l10_db"],
         "l50_db": percentiles["l50_db"],
         "l90_db": percentiles["l90_db"],
+        "typical": {
+            "daytime": daytime_pct,
+            "night": night_pct,
+        },
+        "coverage": coverage_summary(all_chunks),
         "peak_lafmax_db": round(float(peak_laf), 1) if peak_laf is not None else None,
         "peak_lafmax_at_local": peak_at_local,
         "peak_lafmax_at_utc": peak_at_utc,
@@ -707,9 +732,7 @@ def build_dashboard_report(
         "chunk_count": len(all_chunks),
         "duration_s": total_duration_s if recording_summaries else None,
         "comfort_rating": build_comfort_rating(all_chunks),
-        "lived_experience": build_lived_experience(
-            all_chunks, top_disturbances=top_disturbances
-        ),
+        "lived_experience": build_lived_experience(all_chunks),
     }
 
     typical_day = build_hourly_profile(all_chunks)

@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from core.recording_overview import percentile_nearest
+from core.report.periods import NIGHT_HOURS
 from core.report.segment import AcousticChunk, energetic_leq
-
-NIGHT_HOURS = {22, 23, 0, 1, 2, 3, 4, 5, 6}
 
 NIGHT_CAP = 40.0
 DAY_CAP = 35.0

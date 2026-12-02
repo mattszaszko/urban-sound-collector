@@ -392,5 +392,39 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(drop["meta"]["acoustic_event_count"], 0)
 
 
+
+class PeriodSplitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        clear_label_map_cache()
+
+    def test_typical_level_split_and_evening_budget(self) -> None:
+        # January: Amsterdam = UTC+1. 12:00 UTC = 13:00 local (day),
+        # 19:00 UTC = 20:00 local (evening), 01:00 UTC = 02:00 local (night).
+        day = [_evt(i, dba=60.0, base=datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)) for i in range(20)]
+        evening = [_evt(i, dba=56.0, base=datetime(2026, 1, 15, 19, 0, tzinfo=timezone.utc)) for i in range(10)]
+        night = [_evt(i, dba=40.0, base=datetime(2026, 1, 16, 1, 0, tzinfo=timezone.utc)) for i in range(30)]
+        report = build_dashboard_report(
+            [("split.jsonl", day + evening + night)],
+            timezone_name="Europe/Amsterdam",
+        )
+        typical = report["zone_a"]["typical"]
+        self.assertEqual(typical["daytime"]["l50_db"], 60.0)
+        self.assertEqual(typical["night"]["l50_db"], 40.0)
+        # Pooled median is dragged down by the night; "Sounds like" follows daytime.
+        self.assertEqual(report["zone_a"]["l50_db"], 40.0)
+        self.assertEqual(report["zone_a"]["leq_context"], "Busy street / TV")
+
+        budget = report["zone_c"]["time_budget"]
+        self.assertTrue(budget["evening"])
+        self.assertGreater(budget["seconds_evening"], 0)
+        self.assertGreater(budget["seconds_night"], 0)
+
+        periods = {row["hour"]: row["period"] for row in report["zone_b"]["typical_day"]}
+        self.assertEqual(periods[13], "day")
+        self.assertEqual(periods[20], "evening")
+        self.assertEqual(periods[22], "evening")
+        self.assertEqual(periods[23], "night")
+        self.assertEqual(periods[2], "night")
+
 if __name__ == "__main__":
     unittest.main()

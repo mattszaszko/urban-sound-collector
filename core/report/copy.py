@@ -18,7 +18,9 @@ def _fmt_db(value: float | None, *, digits: int = 0) -> str | None:
 
 def _peak_day_band(hourly: list[dict[str, Any]]) -> str | None:
     day_rows = [
-        h for h in hourly if h.get("period") == "day" and h.get("leq_db") is not None
+        h
+        for h in hourly
+        if h.get("period") in ("day", "evening") and h.get("leq_db") is not None
     ]
     if not day_rows:
         return None
@@ -149,7 +151,10 @@ def build_takeaway(
     budget = zone_c.get("time_budget") or {}
     comfort = zone_a.get("comfort_rating") or {}
 
-    l50 = zone_a.get("l50_db")
+    # Prefer the daytime median so night hours don't drag the headline down.
+    daytime = ((zone_a.get("typical") or {}).get("daytime") or {}).get("l50_db")
+    l50 = daytime if daytime is not None else zone_a.get("l50_db")
+    l50_phrase = "a typical daytime level" if daytime is not None else "a typical level"
     l90 = zone_a.get("l90_db")
     l10 = zone_a.get("l10_db")
     context = zone_a.get("leq_context")
@@ -172,7 +177,7 @@ def build_takeaway(
     if l50 is not None:
         anchor = f" — like a {context.lower()}" if context and context != "—" else ""
         char_bits.append(
-            f"with a typical level around {_fmt_db(l50, digits=1)}{anchor}"
+            f"with {l50_phrase} around {_fmt_db(l50, digits=1)}{anchor}"
         )
     if l90 is not None and l10 is not None:
         char_bits.append(

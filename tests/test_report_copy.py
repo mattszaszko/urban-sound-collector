@@ -65,5 +65,20 @@ class BuildTakeawayTests(unittest.TestCase):
         self.assertIn("40.0 dBA", text)
 
 
+
+class DaytimeTypicalTests(unittest.TestCase):
+    def test_briefing_uses_daytime_median(self) -> None:
+        text = build_takeaway(
+            zone_a={
+                "l50_db": 50.0,
+                "typical": {"daytime": {"l50_db": 59.0}, "night": {"l50_db": 41.0}},
+                "leq_context": "Busy street / TV",
+            },
+            zone_b={},
+            zone_c={},
+        )
+        self.assertIn("typical daytime level around 59.0", text)
+        self.assertNotIn("50.0", text)
+
 if __name__ == "__main__":
     unittest.main()

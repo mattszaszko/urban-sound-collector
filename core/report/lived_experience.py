@@ -1,21 +1,31 @@
 """Lived Experience & Health Impact card — exterior levels + Dutch glazing heuristics.
 
 Lden is computed for scoring (home-office / annoyance framing) but must not be
-shown in the report UI. Sleep badges use outdoor night Leq. Indoor estimates
-apply fixed open/closed façade attenuation (not measured indoor levels).
+shown in the report UI. Sleep badges use outdoor night Leq from complete nights
+plus a count of loud night events. Indoor estimates apply fixed open/closed
+façade attenuation (not measured indoor levels).
 """
 
 from __future__ import annotations
 
 import math
+from datetime import date
 from typing import Any
 
+from core.report.periods import (
+    DAY_HOURS,
+    DAYTIME_HOURS,
+    EVENING_HOURS,
+    MIN_NIGHT_COVERAGE_S,
+    PERIOD_LENGTH_H,
+    coverage_summary,
+    split_nights,
+)
 from core.report.segment import AcousticChunk, energetic_leq
 
-# EU Environmental Noise Directive period hours (local).
-LDEN_DAY_HOURS = set(range(7, 19))       # 07–18
-LDEN_EVENING_HOURS = set(range(19, 23))  # 19–22
-LDEN_NIGHT_HOURS = {23, 0, 1, 2, 3, 4, 5, 6}
+# Backwards-compatible names (EU Environmental Noise Directive periods, local).
+LDEN_DAY_HOURS = DAY_HOURS            # 07–18
+LDEN_EVENING_HOURS = EVENING_HOURS    # 19–22
 
 # Dutch double-glazing / ventilation heuristics (dB).
 ATTEN_CLOSED_DB = 30.0
@@ -30,6 +40,9 @@ SLEEP_ALERT_OPEN = 45.0
 OFFICE_OK_CLOSED = 35.0
 OFFICE_WATCH_CLOSED = 45.0
 OFFICE_ALERT_CLOSED = 50.0
+# Without full day/evening/night coverage, fall back to the 07–19 day level
+# when at least this much daytime audio exists.
+OFFICE_MIN_DAY_S = 2 * 3600.0
 
 BABY_OK_CLOSED = 30.0
 BABY_WATCH_OPEN = 40.0
@@ -40,6 +53,17 @@ BABY_PEAK_ALERT_DB = 70.0  # outdoor LAFmax spike concern
 WHO_ROAD_LNIGHT_DB = 45.0
 WHO_ROAD_LDEN_DB = 53.0
 
+# WHO Guidelines for Community Noise (1999): indoor LAmax 45 dB should not be
+# exceeded more than 10–15 times per night. Outdoor thresholds follow the same
+# façade assumptions as the indoor estimates.
+NIGHT_EVENT_INDOOR_DB = 45.0
+NIGHT_EVENT_OPEN_DB = NIGHT_EVENT_INDOOR_DB + ATTEN_OPEN_DB      # 60 outdoors
+NIGHT_EVENT_CLOSED_DB = NIGHT_EVENT_INDOOR_DB + ATTEN_CLOSED_DB  # 75 outdoors
+NIGHT_EVENTS_GUIDELINE_MIN = 10
+NIGHT_EVENTS_GUIDELINE_MAX = 15
+# Peaks closer together than this are one event (e.g. one passing truck).
+NIGHT_EVENT_MIN_GAP_S = 30.0
+
 
 def indoor_from_exterior(exterior_db: float | None, atten_db: float) -> float | None:
     if exterior_db is None:
@@ -47,37 +71,85 @@ def indoor_from_exterior(exterior_db: float | None, atten_db: float) -> float | 
     return round(max(INDOOR_FLOOR_DB, float(exterior_db) - float(atten_db)), 1)
 
 
-def _period_leq(chunks: list[AcousticChunk], hours: set[int]) -> float | None:
+def _peak_level(chunk: AcousticChunk) -> float:
+    return float(chunk.lafmax) if chunk.lafmax is not None else float(chunk.dba)
+
+
+def _period_leq(chunks: list[AcousticChunk], hours: set[int] | frozenset[int]) -> float | None:
     levels = [c.dba for c in chunks if c.dt_local.hour in hours]
     return energetic_leq(levels)
+
+
+def count_peak_events(
+    chunks: list[AcousticChunk],
+    threshold_db: float,
+    *,
+    min_gap_s: float = NIGHT_EVENT_MIN_GAP_S,
+) -> int:
+    """Count separate moments where the peak level reaches ``threshold_db``."""
+    events = 0
+    last_hit = None
+    for c in sorted(chunks, key=lambda c: c.dt_utc):
+        if _peak_level(c) < threshold_db:
+            continue
+        if last_hit is None or (c.dt_utc - last_hit).total_seconds() > min_gap_s:
+            events += 1
+        last_hit = c.dt_utc
+    return events
+
+
+def night_event_stats(nights: dict[date, list[AcousticChunk]]) -> dict[str, Any] | None:
+    """Loud peaks per complete night, for windows open and closed."""
+    if not nights:
+        return None
+    open_counts = [count_peak_events(m, NIGHT_EVENT_OPEN_DB) for m in nights.values()]
+    closed_counts = [count_peak_events(m, NIGHT_EVENT_CLOSED_DB) for m in nights.values()]
+    n = len(nights)
+    return {
+        "nights": n,
+        "per_night_open": round(sum(open_counts) / n, 1),
+        "per_night_closed": round(sum(closed_counts) / n, 1),
+        "worst_night_open": max(open_counts),
+        "worst_night_closed": max(closed_counts),
+        "threshold_open_db": NIGHT_EVENT_OPEN_DB,
+        "threshold_closed_db": NIGHT_EVENT_CLOSED_DB,
+        "guideline_min": NIGHT_EVENTS_GUIDELINE_MIN,
+        "guideline_max": NIGHT_EVENTS_GUIDELINE_MAX,
+    }
 
 
 def compute_lden_db(chunks: list[AcousticChunk]) -> dict[str, Any]:
     """EU-style Lden from day / evening / night energetic means.
 
-    Missing periods are omitted and duration weights renormalized.
+    Night uses complete nights only (≥ 6 h between 23:00 and 07:00). Lden is
+    only returned when day, evening and night each have enough coverage; it is
+    never re-weighted from missing periods.
     """
-    day = _period_leq(chunks, LDEN_DAY_HOURS)
-    evening = _period_leq(chunks, LDEN_EVENING_HOURS)
-    night = _period_leq(chunks, LDEN_NIGHT_HOURS)
+    complete, _partial = split_nights(chunks)
+    night_chunks = [c for members in complete.values() for c in members]
 
-    # Standard durations (hours) when present.
-    terms: list[tuple[float, float, float]] = []  # (hours, level_db, penalty_db)
-    if day is not None:
-        terms.append((12.0, day, 0.0))
-    if evening is not None:
-        terms.append((4.0, evening, 5.0))
-    if night is not None:
-        terms.append((8.0, night, 10.0))
+    day = _period_leq(chunks, DAY_HOURS)
+    evening = _period_leq(chunks, EVENING_HOURS)
+    night = energetic_leq([c.dba for c in night_chunks])
+    coverage = coverage_summary(chunks)
 
     lden: float | None = None
-    if terms:
+    if (
+        coverage["day_ok"]
+        and coverage["evening_ok"]
+        and coverage["night_ok"]
+        and day is not None
+        and evening is not None
+        and night is not None
+    ):
+        terms = (
+            (PERIOD_LENGTH_H["day"], day, 0.0),
+            (PERIOD_LENGTH_H["evening"], evening, 5.0),
+            (PERIOD_LENGTH_H["night"], night, 10.0),
+        )
         total_h = sum(h for h, _, _ in terms)
-        if total_h > 0:
-            acc = 0.0
-            for hours, level, penalty in terms:
-                acc += hours * (10.0 ** ((level + penalty) / 10.0))
-            lden = round(10.0 * math.log10(acc / total_h), 1)
+        acc = sum(h * (10.0 ** ((level + pen) / 10.0)) for h, level, pen in terms)
+        lden = round(10.0 * math.log10(acc / total_h), 1)
 
     return {
         "lden_db": lden,
@@ -87,6 +159,8 @@ def compute_lden_db(chunks: list[AcousticChunk]) -> dict[str, Any]:
         "has_day": day is not None,
         "has_evening": evening is not None,
         "has_night": night is not None,
+        "coverage": coverage,
+        "complete_nights": complete,
     }
 
 
@@ -94,24 +168,41 @@ def _badge(label: str, tone: str) -> dict[str, str]:
     return {"label": label, "tone": tone}
 
 
+def _partial_night_hours(coverage: dict[str, Any]) -> float:
+    return round(float(coverage.get("night_seconds_partial") or 0.0) / 3600.0, 1)
+
+
 def _sleep_dimension(
     *,
     lnight: float | None,
     indoor_closed: float | None,
     indoor_open: float | None,
+    events: dict[str, Any] | None,
+    coverage: dict[str, Any],
 ) -> dict[str, Any]:
     period = "Night (23:00–07:00)"
     if lnight is None or indoor_closed is None or indoor_open is None:
+        partial_h = _partial_night_hours(coverage)
+        if partial_h > 0:
+            badge = _badge("Full night needed", "watch")
+            summary = (
+                f"Only {partial_h:g} h of night recorded — a verdict needs at least "
+                f"{MIN_NIGHT_COVERAGE_S / 3600:g} h between 23:00 and 07:00."
+            )
+        else:
+            badge = _badge("Night data needed", "watch")
+            summary = "Not enough night audio yet — add overnight recordings."
         return {
             "id": "sleep",
             "title": "Sleep Quality & Rest",
             "icon": "sleep",
             "period_label": period,
-            "badge": _badge("Night data needed", "watch"),
-            "summary": "Not enough night audio yet — add overnight recordings.",
+            "badge": badge,
+            "summary": summary,
             "exterior_db": lnight,
             "indoor_closed_db": indoor_closed,
             "indoor_open_db": indoor_open,
+            "night_events": None,
         }
 
     if indoor_closed <= SLEEP_OK_CLOSED and indoor_open <= SLEEP_OK_OPEN:
@@ -127,6 +218,15 @@ def _sleep_dimension(
         badge = _badge("High sleep disruption risk", "alert")
         summary = "Even closed windows may not fully protect sleep."
 
+    # Frequent loud peaks wake people even when the night average is low.
+    if events is not None and badge["tone"] != "alert":
+        if events["per_night_closed"] > NIGHT_EVENTS_GUIDELINE_MAX:
+            badge = _badge("High sleep disruption risk", "alert")
+            summary = "Frequent loud peaks can wake you even with windows closed."
+        elif events["per_night_open"] > NIGHT_EVENTS_GUIDELINE_MAX and badge["tone"] == "ok":
+            badge = _badge("Protected if windows closed", "watch")
+            summary = "The night is quiet on average, but loud peaks can wake you with windows open."
+
     return {
         "id": "sleep",
         "title": "Sleep Quality & Rest",
@@ -137,17 +237,18 @@ def _sleep_dimension(
         "exterior_db": lnight,
         "indoor_closed_db": indoor_closed,
         "indoor_open_db": indoor_open,
+        "night_events": events,
     }
 
 
 def _office_dimension(
     *,
-    lden: float | None,
+    level: float | None,
+    period: str,
     indoor_closed: float | None,
     indoor_open: float | None,
 ) -> dict[str, Any]:
-    period = "Day–evening–night average"
-    if lden is None or indoor_closed is None or indoor_open is None:
+    if level is None or indoor_closed is None or indoor_open is None:
         return {
             "id": "office",
             "title": "Home Office Suitability",
@@ -155,7 +256,7 @@ def _office_dimension(
             "period_label": period,
             "badge": _badge("Daytime data needed", "watch"),
             "summary": "Not enough daytime audio yet — include working hours.",
-            "exterior_db": lden,
+            "exterior_db": level,
             "indoor_closed_db": indoor_closed,
             "indoor_open_db": indoor_open,
         }
@@ -180,7 +281,7 @@ def _office_dimension(
         "period_label": period,
         "badge": badge,
         "summary": summary,
-        "exterior_db": lden,
+        "exterior_db": level,
         "indoor_closed_db": indoor_closed,
         "indoor_open_db": indoor_open,
     }
@@ -189,29 +290,32 @@ def _office_dimension(
 def _baby_dimension(
     *,
     lnight: float | None,
-    lden: float | None,
     night_closed: float | None,
     night_open: float | None,
+    night_peak: float | None,
     day_closed: float | None,
     day_open: float | None,
-    peak_lafmax: float | None,
+    day_peak: float | None,
 ) -> dict[str, Any]:
-    # Prefer night for nap/bedtime levels; fall back to daytime outdoor → indoor.
+    # Prefer complete nights for bedtime levels; fall back to daytime naps.
     if night_closed is not None:
         period = "Night (naps & bedtime)"
         closed_level = night_closed
         open_level = night_open
         exterior = lnight
+        peak = night_peak
     elif day_closed is not None:
         period = "Daytime (naps)"
         closed_level = day_closed
         open_level = day_open
         exterior = None  # day mean only; avoid exposing weighted average
+        peak = day_peak
     else:
         period = "Naps & bedtime"
         closed_level = None
         open_level = None
-        exterior = lnight if lnight is not None else lden
+        exterior = lnight
+        peak = None
 
     if closed_level is None and open_level is None:
         return {
@@ -226,7 +330,7 @@ def _baby_dimension(
             "indoor_open_db": open_level,
         }
 
-    spike = peak_lafmax is not None and float(peak_lafmax) >= BABY_PEAK_ALERT_DB
+    spike = peak is not None and float(peak) >= BABY_PEAK_ALERT_DB
     closed_ok = closed_level is not None and closed_level <= BABY_OK_CLOSED
     open_sensitive = open_level is not None and open_level > BABY_WATCH_OPEN
 
@@ -261,6 +365,7 @@ def _who_dimension(
     *,
     lnight: float | None,
     lden: float | None,
+    coverage: dict[str, Any],
 ) -> dict[str, Any]:
     """Outdoor WHO road-traffic guideline card (positive if under, negative if over)."""
     checks: list[dict[str, Any]] = []
@@ -293,13 +398,17 @@ def _who_dimension(
         )
 
     if not checks:
+        if coverage.get("partial_nights"):
+            summary = "Record at least one full night (23:00–07:00) to compare with WHO limits."
+        else:
+            summary = "Add day and night coverage to compare with WHO limits."
         return {
             "id": "who",
             "title": "WHO Noise Guideline",
             "icon": "who",
             "period_label": "Outdoor façade (road traffic)",
             "badge": _badge("More data needed", "watch"),
-            "summary": "Add day and night coverage to compare with WHO limits.",
+            "summary": summary,
             "checks": [],
             "indoor_closed_db": None,
             "indoor_open_db": None,
@@ -332,68 +441,83 @@ def _who_dimension(
     }
 
 
-def build_lived_experience(
-    chunks: list[AcousticChunk],
-    *,
-    top_disturbances: list[dict[str, Any]] | None = None,
-) -> dict[str, Any] | None:
+def build_lived_experience(chunks: list[AcousticChunk]) -> dict[str, Any] | None:
     """Build Lived Experience payload for zone_a, or None if no chunks."""
     if not chunks:
         return None
 
     metrics = compute_lden_db(chunks)
+    coverage = metrics["coverage"]
+    complete_nights = metrics["complete_nights"]
     lden = metrics["lden_db"]
     lnight = metrics["lnight_db"]
+    lday = metrics["lday_db"]
+
+    night_chunks = [c for members in complete_nights.values() for c in members]
+    daytime_chunks = [c for c in chunks if c.dt_local.hour in DAYTIME_HOURS]
+    night_peak = max((_peak_level(c) for c in night_chunks), default=None)
+    day_peak = max((_peak_level(c) for c in daytime_chunks), default=None)
+    events = night_event_stats(complete_nights)
+
+    # Office: full day–evening–night average when available, else the day level.
+    if lden is not None:
+        office_level, office_period = lden, "Day–evening–night average"
+    elif lday is not None and float(coverage["seconds"]["day"]) >= OFFICE_MIN_DAY_S:
+        office_level, office_period = lday, "Daytime (07:00–19:00)"
+    else:
+        office_level, office_period = None, "Daytime (07:00–19:00)"
 
     sleep_closed = indoor_from_exterior(lnight, ATTEN_CLOSED_DB)
     sleep_open = indoor_from_exterior(lnight, ATTEN_OPEN_DB)
-    office_closed = indoor_from_exterior(lden, ATTEN_CLOSED_DB)
-    office_open = indoor_from_exterior(lden, ATTEN_OPEN_DB)
-    day_closed = indoor_from_exterior(metrics["lday_db"], ATTEN_CLOSED_DB)
-    day_open = indoor_from_exterior(metrics["lday_db"], ATTEN_OPEN_DB)
-
-    peak = None
-    if top_disturbances:
-        try:
-            peak = float(top_disturbances[0].get("lafmax_db"))
-        except (TypeError, ValueError, IndexError, AttributeError):
-            peak = None
 
     dimensions = [
         _sleep_dimension(
             lnight=lnight,
             indoor_closed=sleep_closed,
             indoor_open=sleep_open,
+            events=events,
+            coverage=coverage,
         ),
         _office_dimension(
-            lden=lden,
-            indoor_closed=office_closed,
-            indoor_open=office_open,
+            level=office_level,
+            period=office_period,
+            indoor_closed=indoor_from_exterior(office_level, ATTEN_CLOSED_DB),
+            indoor_open=indoor_from_exterior(office_level, ATTEN_OPEN_DB),
         ),
         _baby_dimension(
             lnight=lnight,
-            lden=lden,
             night_closed=sleep_closed,
             night_open=sleep_open,
-            day_closed=day_closed,
-            day_open=day_open,
-            peak_lafmax=peak,
+            night_peak=night_peak,
+            day_closed=indoor_from_exterior(lday, ATTEN_CLOSED_DB),
+            day_open=indoor_from_exterior(lday, ATTEN_OPEN_DB),
+            day_peak=day_peak,
         ),
-        _who_dimension(lnight=lnight, lden=lden),
+        _who_dimension(lnight=lnight, lden=lden, coverage=coverage),
     ]
 
-    insufficient = not (
-        metrics["has_night"] and (metrics["has_day"] or metrics["has_evening"])
-    )
+    insufficient = lden is None
     warning = None
-    if not metrics["has_night"]:
+    if lnight is None:
+        partial_h = _partial_night_hours(coverage)
+        if partial_h > 0:
+            warning = (
+                f"Only part of a night was recorded ({partial_h:g} h) — sleep and WHO "
+                f"night verdicts need at least {MIN_NIGHT_COVERAGE_S / 3600:g} h "
+                "between 23:00 and 07:00."
+            )
+        else:
+            warning = (
+                "Sleep judgment is limited — little or no nighttime audio in this selection."
+            )
+    elif lden is None:
         warning = (
-            "Sleep judgment is limited — little or no nighttime audio in this selection."
+            "The around-the-clock WHO check needs fuller day (07–19) and evening "
+            "(19–23) coverage."
         )
-    elif not metrics["has_day"] and not metrics["has_evening"]:
-        warning = (
-            "Daytime judgment is limited — little daytime audio in this selection."
-        )
+
+    nights = coverage["complete_nights"]
+    basis = f"Based on {nights} full night{'s' if nights != 1 else ''}." if nights else None
 
     return {
         "title": "Lived Experience & Health Impact",
@@ -408,11 +532,17 @@ def build_lived_experience(
         "dimensions": dimensions,
         "insufficient_data": insufficient,
         "warning": warning,
+        "basis": basis,
+        "coverage": {
+            "complete_nights": coverage["complete_nights"],
+            "partial_nights": coverage["partial_nights"],
+            "seconds": coverage["seconds"],
+        },
         # Internal / tests — UI must not display lden_db or the word Lden.
         "metrics": {
             "lden_db": lden,
             "lnight_db": lnight,
-            "lday_db": metrics["lday_db"],
+            "lday_db": lday,
             "levening_db": metrics["levening_db"],
         },
     }
