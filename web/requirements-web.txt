@@ -1,10 +1,11 @@
-fastapi>=0.111.0
-uvicorn>=0.29.0
-jinja2>=3.1.0
-python-multipart>=0.0.9
-psutil>=5.9.0
-python-dotenv>=1.0.0
-itsdangerous>=2.1.0
+# Web UI only. Keep versions identical to requirements.txt.
+fastapi==0.141.1
+uvicorn==0.52.4
+jinja2==3.1.6
+python-multipart==0.0.32
+psutil==7.2.2
+python-dotenv==1.2.3
+itsdangerous==2.2.0
 # CLAP rebuild from the Prompts tab (same as collector requirements.txt)
-onnxruntime>=1.16.0
-tokenizers>=0.15.0
+onnxruntime==1.30.0
+tokenizers==0.23.2

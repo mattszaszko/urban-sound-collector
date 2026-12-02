@@ -1,0 +1,2 @@
+# Development / CI only (not needed on the Pi).
+httpx>=0.27.0   # FastAPI TestClient for web route tests

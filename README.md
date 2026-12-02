@@ -254,7 +254,7 @@ Disable spectrum with **`--no-spectrum`** (Branch A + B only).
 
 - Raspberry Pi 4/5, 64-bit OS (Bookworm)
 - INMP441 on I2S (L/R → GND for mono Left)
-- Python 3.11 venv recommended (`tflite-runtime` wheels)
+- Python 3.12 or 3.13 venv (pinned scipy 1.18 has no 3.11 wheels) with `ai-edge-litert` for YAMNet (`tflite-runtime` only exists for 3.11)
 
 ---
 

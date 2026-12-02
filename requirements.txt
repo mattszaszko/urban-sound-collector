@@ -1,21 +1,26 @@
+# Exact versions, taken from the Pis (pip freeze, 2026-12). Both Pis run Python 3.12+:
+# scipy 1.18 has no Python 3.11 wheels. Update deliberately: bump here, run the
+# tests, then scripts/update.sh on each Pi.
+
 # Collector
-numpy>=1.26.0
-scipy>=1.11.0
-soundfile>=0.12.1
-# tflite-runtime: use on Python 3.11 Pi (piwheels). No 3.13 wheel on PyPI.
-# ai-edge-litert: Google's LiteRT successor — try on Python 3.12/3.13:
-#   pip install ai-edge-litert
-# If both fail, use a Python 3.11 venv: python3.11 -m venv .venv
+numpy==2.4.6        # Pi 1's TensorFlow fallback doesn't support numpy 2.5 yet
+scipy==1.18.1
+soundfile==0.14.0
+pyalsaaudio==0.11.0; sys_platform == "linux"   # needs libasound2-dev to build
+# YAMNet interpreter (not pinned here; install one per Pi):
+#   ai-edge-litert (Python 3.12/3.13, recommended)   pip install ai-edge-litert
+#   tflite-runtime (Python 3.11, piwheels)
+# Full TensorFlow also works as a fallback but uses far more RAM.
 
 # CLAP (Xenova clap-htsat-unfused ONNX)
-onnxruntime>=1.16.0
-tokenizers>=0.15.0
+onnxruntime==1.30.0
+tokenizers==0.23.2
 
 # Web UI
-fastapi>=0.111.0
-uvicorn>=0.29.0
-jinja2>=3.1.0
-python-multipart>=0.0.9
-psutil>=5.9.0
-python-dotenv>=1.0.0
-itsdangerous>=2.1.0
+fastapi==0.141.1
+uvicorn==0.52.4
+jinja2==3.1.6
+python-multipart==0.0.32
+psutil==7.2.2
+python-dotenv==1.2.3
+itsdangerous==2.2.0

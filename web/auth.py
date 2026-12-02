@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import os
+import threading
+import time
+from collections import deque
 from typing import Literal
 
 from fastapi import Request
@@ -14,23 +18,28 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 SESSION_COOKIE = "usc_session"
 SESSION_MAX_AGE = 60 * 60 * 24 * 7  # 7 days
 
+# Built-in fallbacks; the web UI refuses to start while either is still in use.
+DEFAULT_ADMIN_PASSWORD = "changeme"
+DEFAULT_SECRET_KEY = "change-me-please"
+ALLOW_DEFAULTS_ENV = "USC_ALLOW_DEFAULT_SECRETS"
+
 Role = Literal["admin", "viewer"]
 ROLES: tuple[Role, ...] = ("admin", "viewer")
 
 
 def _serializer() -> URLSafeTimedSerializer:
-    secret = os.environ.get("SECRET_KEY", "change-me-please")
+    secret = os.environ.get("SECRET_KEY", DEFAULT_SECRET_KEY)
     return URLSafeTimedSerializer(secret)
 
 
 def _password_digest(password: str) -> str:
     """Stable digest for comparing rotated passwords (not for storage at rest)."""
-    secret = os.environ.get("SECRET_KEY", "change-me-please").encode("utf-8")
+    secret = os.environ.get("SECRET_KEY", DEFAULT_SECRET_KEY).encode("utf-8")
     return hmac.new(secret, password.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def admin_password() -> str:
-    return os.environ.get("USC_PASSWORD", "changeme")
+    return os.environ.get("USC_PASSWORD", DEFAULT_ADMIN_PASSWORD)
 
 
 def viewer_password() -> str:
@@ -193,7 +202,13 @@ LOGIN_HTML = """<!doctype html>
 </html>"""
 
 
-def login_page(error: str = "", *, role: str = "admin") -> HTMLResponse:
+def login_page(
+    error: str = "",
+    *,
+    role: str = "admin",
+    status_code: int = 200,
+    headers: dict[str, str] | None = None,
+) -> HTMLResponse:
     err_html = f'<p class="err">{error}</p>' if error else ""
     selected = role if role in ROLES else "admin"
     return HTMLResponse(
@@ -201,5 +216,117 @@ def login_page(error: str = "", *, role: str = "admin") -> HTMLResponse:
             error=err_html,
             admin_checked="checked" if selected == "admin" else "",
             viewer_checked="checked" if selected == "viewer" else "",
-        )
+        ),
+        status_code=status_code,
+        headers=headers,
     )
+
+
+# ---------------------------------------------------------------------------
+# Startup safety
+# ---------------------------------------------------------------------------
+
+def insecure_settings() -> list[str]:
+    """Problems that make the site unsafe to expose (empty list when fine)."""
+    problems: list[str] = []
+    password = os.environ.get("USC_PASSWORD", "").strip()
+    secret = os.environ.get("SECRET_KEY", "").strip()
+    if not password or password == DEFAULT_ADMIN_PASSWORD:
+        problems.append("USC_PASSWORD is missing or still the default 'changeme'")
+    if not secret or secret == DEFAULT_SECRET_KEY:
+        problems.append("SECRET_KEY is missing or still the default 'change-me-please'")
+    elif len(secret) < 16:
+        problems.append("SECRET_KEY is shorter than 16 characters")
+    return problems
+
+
+def check_startup_secrets() -> None:
+    """Refuse to run with default secrets unless explicitly allowed (local dev only)."""
+    problems = insecure_settings()
+    if not problems or os.environ.get(ALLOW_DEFAULTS_ENV, "").strip() == "1":
+        return
+    raise RuntimeError(
+        "Refusing to start the web UI: "
+        + "; ".join(problems)
+        + ". Set them in .env (see .env.example). For local development only, "
+        + f"set {ALLOW_DEFAULTS_ENV}=1."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Client identity behind the Cloudflare tunnel
+# ---------------------------------------------------------------------------
+
+def _from_local_proxy(request: Request) -> bool:
+    """True when the TCP peer is this machine (cloudflared runs on the Pi)."""
+    host = request.client.host if request.client else ""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def client_ip(request: Request) -> str:
+    """Visitor IP. Cloudflare's header is only trusted from the local tunnel,
+    so someone on the LAN can't fake it to dodge the login lockout."""
+    if _from_local_proxy(request):
+        forwarded = (request.headers.get("cf-connecting-ip") or "").strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "unknown"
+
+
+def request_is_https(request: Request) -> bool:
+    """True for direct HTTPS or HTTPS terminated by the local tunnel."""
+    if request.url.scheme == "https":
+        return True
+    if _from_local_proxy(request):
+        proto = (request.headers.get("x-forwarded-proto") or "").lower()
+        visitor = (request.headers.get("cf-visitor") or "").lower()
+        return proto == "https" or '"scheme":"https"' in visitor.replace(" ", "")
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Login lockout
+# ---------------------------------------------------------------------------
+
+class LoginThrottle:
+    """Lock an IP out after ``max_failures`` wrong passwords within ``window_s``."""
+
+    def __init__(self, *, max_failures: int = 5, window_s: float = 15 * 60) -> None:
+        self.max_failures = max_failures
+        self.window_s = window_s
+        self._failures: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, key: str, now: float) -> deque[float]:
+        q = self._failures.setdefault(key, deque())
+        while q and now - q[0] > self.window_s:
+            q.popleft()
+        return q
+
+    def retry_after(self, key: str, *, now: float | None = None) -> int:
+        """Seconds until ``key`` may try again (0 when allowed)."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            q = self._recent(key, now)
+            if len(q) < self.max_failures:
+                return 0
+            return max(1, int(self.window_s - (now - q[0])) + 1)
+
+    def record_failure(self, key: str, *, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            self._recent(key, now).append(now)
+            if len(self._failures) > 10_000:  # bound memory under a scan
+                for stale in [k for k, q in self._failures.items() if not q][:5000]:
+                    self._failures.pop(stale, None)
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._failures.pop(key, None)
+
+
+LOGIN_THROTTLE = LoginThrottle()
+

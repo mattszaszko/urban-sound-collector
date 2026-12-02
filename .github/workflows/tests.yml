@@ -1,0 +1,40 @@
+name: tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"   # the Pis run 3.12+ (scipy 1.18 needs it)
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            web/requirements-web.txt
+            requirements-dev.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # pyalsaaudio builds from source and needs the ALSA headers. The YAMNet
+      # interpreter (ai-edge-litert / tflite-runtime) isn't installed; tests don't need it.
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y libasound2-dev
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r web/requirements-web.txt -r requirements-dev.txt
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Check template JavaScript
+        run: python scripts/check_template_js.py

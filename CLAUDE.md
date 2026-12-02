@@ -20,7 +20,11 @@ Development happens on Windows (PowerShell); the app runs on a Raspberry Pi.
 python -m unittest discover -s tests -v          # all tests
 python -m unittest tests.test_report_lived_experience -v   # one module
 python -m uvicorn web.app:app --host 0.0.0.0 --port 8080   # local web UI (needs .env)
+python scripts/check_template_js.py              # syntax-check the JS inside index.html
 ```
+
+- Dependencies are pinned to exact versions taken from the Pis (Python 3.12+; pinned scipy has no 3.11 wheels, so a fresh install on this PC's Python 3.11 won't resolve). Bump deliberately, run the tests, then `scripts/update.sh` installs changed requirements on each Pi.
+- CI (`.github/workflows/tests.yml`) runs the unittest suite and the template JS check on every push to `master`. Dev-only deps (httpx for `TestClient`) are in `requirements-dev.txt`.
 
 - `pytest` is **not** installed; use `unittest`.
 - PowerShell here does not support `&&`; chain with `;` or run commands separately.
@@ -30,6 +34,14 @@ python -m uvicorn web.app:app --host 0.0.0.0 --port 8080   # local web UI (needs
 ## Deploy (Raspberry Pi)
 
 The web UI runs as systemd unit `urban-sound-web` (uvicorn on :8080), behind a Cloudflare tunnel.
+
+Update a Pi with one command (over SSH or in Raspberry Pi Connect's shell; one Pi is only reachable via Connect):
+
+```bash
+~/urban-sound-collector/scripts/update.sh      # pull, install changed deps, restart, wait, print status
+```
+
+Manual equivalent and diagnostics:
 
 ```bash
 cd ~/urban-sound-collector && git pull
@@ -55,6 +67,12 @@ Inspect never loads a whole recording: `core/overview_cache.py` streams the JSON
 - The comfort A–E scoring (`comfort.py`) is separate from the lived-experience badges; don't merge them.
 - Branding is "noiserisk" with a Beta badge; assets are in `web/static/`.
 - Time zone for reports comes from `SITE_TIMEZONE` (default `Europe/Amsterdam`); every report module uses the EU periods from `core/report/periods.py` (day 07–19, evening 19–23, night 23–07; "daytime" = 07–23). Sleep/WHO night verdicts and Lden require coverage (a full night = ≥ 6 h of 23–07; Lden needs ≥ 75% of each period) and are never extrapolated from partial data.
+
+## Security
+
+- The web UI refuses to start while `USC_PASSWORD` or `SECRET_KEY` is the default (or the key is < 16 chars); `USC_ALLOW_DEFAULT_SECRETS=1` is for local development only.
+- Login and `/demo/<token>` lock an IP out for 15 min after 5 failures. The visitor IP comes from `CF-Connecting-IP`, trusted only when the TCP peer is loopback (cloudflared on the Pi).
+- The session cookie is `Secure` when the request arrived over HTTPS (tunnel), so plain-HTTP LAN access still works.
 
 ## Workflow preferences
 

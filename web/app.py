@@ -139,7 +139,12 @@ else:
 # Auth
 # ---------------------------------------------------------------------------
 from web.auth import (  # noqa: E402  (after env setup)
+    LOGIN_THROTTLE,
     SESSION_COOKIE,
+    SESSION_MAX_AGE,
+    check_startup_secrets,
+    client_ip,
+    request_is_https,
     get_role,
     is_admin,
     is_authenticated,
@@ -1702,13 +1707,30 @@ def _path_for_legacy_tab(tab: str | None) -> str:
     return _LEGACY_TAB_PATHS.get(str(tab).strip().lower(), "/record")
 
 
-def _set_viewer_session_cookie(resp: RedirectResponse) -> None:
+def _set_session_cookie(resp: RedirectResponse, request: Request, token: str) -> None:
+    # Secure (HTTPS-only) when the visitor came in over HTTPS, e.g. via the
+    # Cloudflare tunnel; plain-HTTP access on the home network keeps working.
     resp.set_cookie(
         SESSION_COOKIE,
-        make_session_cookie(VIEWER_PASSWORD, "viewer"),
+        token,
         httponly=True,
         samesite="lax",
-        max_age=60 * 60 * 24 * 7,
+        secure=request_is_https(request),
+        max_age=SESSION_MAX_AGE,
+    )
+
+
+def _set_viewer_session_cookie(resp: RedirectResponse, request: Request) -> None:
+    _set_session_cookie(resp, request, make_session_cookie(VIEWER_PASSWORD, "viewer"))
+
+
+def _locked_out_page(request: Request, retry_after: int, *, role: str = "admin") -> HTMLResponse:
+    minutes = max(1, (retry_after + 59) // 60)
+    return login_page(
+        error=f"Too many failed attempts. Try again in about {minutes} min.",
+        role=role,
+        status_code=429,
+        headers={"Retry-After": str(retry_after)},
     )
 
 
@@ -1719,9 +1741,15 @@ async def get_login():
 
 @app.post("/login")
 async def post_login(
+    request: Request,
     password: str = Form(...),
     role: str = Form("admin"),
 ):
+    shown_role = role if role in ("admin", "viewer") else "admin"
+    ip = client_ip(request)
+    wait = LOGIN_THROTTLE.retry_after(ip)
+    if wait:
+        return _locked_out_page(request, wait, role=shown_role)
     matched = verify_login(role, password)
     if matched is None:
         if role == "viewer" and not VIEWER_PASSWORD:
@@ -1729,30 +1757,31 @@ async def post_login(
                 error="Viewer login is not configured on this device.",
                 role="viewer",
             )
-        return login_page(error="Incorrect password.", role=role if role in ("admin", "viewer") else "admin")
+        LOGIN_THROTTLE.record_failure(ip)
+        return login_page(error="Incorrect password.", role=shown_role)
+    LOGIN_THROTTLE.reset(ip)
     resp = RedirectResponse("/", status_code=303)
-    resp.set_cookie(
-        SESSION_COOKIE,
-        make_session_cookie(password, matched),
-        httponly=True,
-        samesite="lax",
-        max_age=60 * 60 * 24 * 7,
-    )
+    _set_session_cookie(resp, request, make_session_cookie(password, matched))
     return resp
 
 
 @app.get("/demo/{token}")
-async def demo_viewer_login(token: str, next: str | None = None):
+async def demo_viewer_login(token: str, request: Request, next: str | None = None):
     """Portfolio/demo magic link: set a viewer session and redirect (no password form)."""
     if not VIEWER_SHARE_TOKEN or not VIEWER_PASSWORD:
         return login_page(
             error="Viewer demo link is not configured on this device.",
             role="viewer",
         )
+    ip = client_ip(request)
+    wait = LOGIN_THROTTLE.retry_after(ip)
+    if wait:
+        return _locked_out_page(request, wait, role="viewer")
     if not verify_viewer_share_token(token):
+        LOGIN_THROTTLE.record_failure(ip)
         return login_page(error="Invalid demo link.", role="viewer")
     resp = RedirectResponse(_safe_post_login_path(next), status_code=303)
-    _set_viewer_session_cookie(resp)
+    _set_viewer_session_cookie(resp, request)
     return resp
 
 
@@ -2765,6 +2794,11 @@ def _yamnet_catalog_rows() -> list[dict]:
     except (OSError, ValueError):
         return []
     return [r for r in (data.get("labels") or []) if isinstance(r, dict)]
+
+
+@app.on_event("startup")
+async def _refuse_default_secrets() -> None:
+    check_startup_secrets()
 
 
 @app.on_event("startup")
