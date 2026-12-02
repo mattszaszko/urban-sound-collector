@@ -21,7 +21,8 @@
     "Domestic / interior": "Unclassified / Ambient"
   },
   "label_overrides": {
-    "Vehicle / Tire Rolling": "Traffic & Transit"
+    "Vehicle / Tire Rolling": "Traffic & Transit",
+    "Vehicle / Wet road": "Traffic & Transit"
   },
   "blacklist_labels": [
     "Heart sounds, heartbeat",
@@ -49,15 +50,57 @@
     "Electric toothbrush",
     "Vacuum cleaner"
   ],
-  "blacklist_themes": ["Domestic / interior"],
+  "blacklist_themes": [
+    "Domestic / interior"
+  ],
   "segmentation": {
     "active_dba_threshold": 45.0,
     "max_gap_chunks": 2,
     "min_event_chunks": 2
   },
-  "tire_hiss": {
-    "source_labels": ["Wind", "White noise", "Mechanical fan"],
-    "target_label": "Vehicle / Tire Rolling",
-    "confused_min_event_max_dba": 52.0
-  }
+  "relabel_rules": [
+    {
+      "name": "tire_hiss",
+      "description": "Wind/fan-like hiss in a loud event is usually tires on asphalt.",
+      "source_labels": [
+        "Wind",
+        "White noise",
+        "Mechanical fan"
+      ],
+      "target_label": "Vehicle / Tire Rolling",
+      "min_event_max_dba": 52.0
+    },
+    {
+      "name": "wet_road_water",
+      "description": "Sea and water sounds are unlikely in a city; in practice they are cars on a wet road.",
+      "source_labels": [
+        "Ocean",
+        "Waves, surf",
+        "Stream",
+        "Waterfall",
+        "Water",
+        "Splash, splatter",
+        "Slosh",
+        "Liquid",
+        "Gurgling",
+        "Trickle, dribble"
+      ],
+      "target_label": "Vehicle / Wet road"
+    },
+    {
+      "name": "wet_road_rain",
+      "description": "Rain-labelled events with enough vehicle votes are cars on a wet road; otherwise they stay rain.",
+      "source_labels": [
+        "Rain",
+        "Raindrop",
+        "Rain on surface",
+        "Drip"
+      ],
+      "target_label": "Vehicle / Wet road",
+      "require_vote_themes": [
+        "Vehicles"
+      ],
+      "min_vote_share": 0.2
+    }
+  ]
 }

@@ -47,6 +47,7 @@ from core.export_filter import export_filename, iter_filtered_jsonl
 from core.host_identity import default_device_id, hostname
 from core.loudness import DEFAULT_CALIB_OFFSET
 from core.report import DEFAULT_SITE_TIMEZONE, build_dashboard_report
+from core.label_summary import summary_path as label_summary_path
 from core.report.timeutil import resolve_zone, to_local
 from core.recording_overview import (
     DEFAULT_LOUD_THRESHOLD_LAFMAX,
@@ -142,6 +143,11 @@ from web.auth import (  # noqa: E402  (after env setup)
     make_session_cookie,
     verify_login,
     verify_viewer_share_token,
+)
+from web.labels import (  # noqa: E402
+    labels_payload,
+    save_labels,
+    start_backfill as start_label_backfill,
 )
 
 # ---------------------------------------------------------------------------
@@ -1649,6 +1655,7 @@ _SETTINGS_PAGES = {
     "settings-recording",
     "settings-ml",
     "settings-data",
+    "settings-labels",
 }
 
 _LEGACY_TAB_PATHS = {
@@ -1871,6 +1878,17 @@ async def page_settings_data(request: Request):
     return _render(
         "index.html",
         **_index_context(request, active_page="settings-data"),
+    )
+
+
+@app.get("/settings/labels", response_class=HTMLResponse)
+async def page_settings_labels(request: Request):
+    denied = _require_auth_page(request)
+    if denied:
+        return denied
+    return _render(
+        "index.html",
+        **_index_context(request, active_page="settings-labels"),
     )
 
 
@@ -2534,10 +2552,11 @@ def _delete_recording_by_name(filename: str) -> dict[str, str]:
         return {"name": name, "status": "error", "error": "recording_in_use"}
 
     audio_path = sibling_audio_path(path)
-    # Also clean up the other extension if both somehow exist.
+    # Also clean up the other extension if both somehow exist, and the label summary.
     extras = [
         path.with_suffix(".flac"),
         path.with_suffix(".wav"),
+        label_summary_path(path),
     ]
     try:
         path.unlink()
@@ -2683,6 +2702,46 @@ def _require_admin_for_clap_write(request: Request) -> JSONResponse | None:
     if denied:
         return denied
     return _require_admin_json(request)
+
+
+def _yamnet_catalog_rows() -> list[dict]:
+    try:
+        with (CONFIG_DIR / "yamnet_label_catalog.json").open(encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [r for r in (data.get("labels") or []) if isinstance(r, dict)]
+
+
+@app.on_event("startup")
+async def _start_label_summary_backfill() -> None:
+    start_label_backfill(RECORDINGS_DIR, active_path=_active_output_path)
+
+
+@app.get("/api/labels")
+async def api_labels_get(request: Request):
+    denied = _require_auth_json(request)
+    if denied:
+        return denied
+    payload = labels_payload(
+        RECORDINGS_DIR,
+        catalog=_yamnet_catalog_rows(),
+        editable=is_admin(request),
+    )
+    return JSONResponse(payload)
+
+
+@app.put("/api/labels")
+async def api_labels_put(request: Request):
+    denied = _require_admin_json(request)
+    if denied:
+        return denied
+    try:
+        body = await request.json()
+        clean = save_labels(body)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, "settings": clean})
 
 
 @app.get("/api/clap/prompts")

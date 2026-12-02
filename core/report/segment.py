@@ -67,6 +67,13 @@ class AcousticEvent:
     macro: str
     vote_labels: list[str]
     bridged_gap_chunks: int = 0
+    # Inclusive indices into the chunk list passed to ``segment_acoustic_events``.
+    start_index: int = -1
+    end_index: int = -1
+    applied_rule: str | None = None
+    source_file: str | None = None
+    peak_utc: str | None = None
+    peak_local: str | None = None
 
 
 def prepare_chunks(
@@ -117,12 +124,64 @@ def prepare_chunks(
     return out
 
 
+def relabel_rules(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Ordered relabel rules; converts the legacy single ``tire_hiss`` block."""
+    rules = cfg.get("relabel_rules")
+    if isinstance(rules, list):
+        return [r for r in rules if isinstance(r, dict) and r.get("target_label")]
+    tire = cfg.get("tire_hiss")
+    if isinstance(tire, dict):
+        return [
+            {
+                "name": "tire_hiss",
+                "source_labels": list(tire.get("source_labels") or []),
+                "target_label": str(tire.get("target_label") or "Vehicle / Tire Rolling"),
+                "min_event_max_dba": float(tire.get("confused_min_event_max_dba", 52.0)),
+            }
+        ]
+    return []
+
+
+def match_relabel_rule(
+    dominant: str,
+    *,
+    votes: list[str],
+    max_dba: float,
+    rules: list[dict[str, Any]],
+    theme_by_label: dict[str, str],
+) -> dict[str, Any] | None:
+    """First rule whose conditions hold for an event, or None.
+
+    Conditions (all optional except ``source_labels``):
+    - ``min_event_max_dba``: event's loudest chunk must exceed this level.
+    - ``require_vote_themes`` + ``min_vote_share``: at least that share of the
+      event's votes must be labels from those themes (e.g. Vehicles).
+    """
+    for rule in rules:
+        sources = {str(x) for x in (rule.get("source_labels") or [])}
+        if dominant not in sources:
+            continue
+        floor = rule.get("min_event_max_dba")
+        if floor is not None and not max_dba > float(floor):
+            continue
+        themes = {str(x) for x in (rule.get("require_vote_themes") or [])}
+        if themes:
+            share_needed = float(rule.get("min_vote_share", 0.0))
+            hits = sum(1 for v in votes if theme_by_label.get(v) in themes)
+            share = hits / len(votes) if votes else 0.0
+            if hits == 0 or share < share_needed:
+                continue
+        return rule
+    return None
+
+
 def finalize_event(
     member_chunks: list[AcousticChunk],
     *,
     bridged_gap_chunks: int,
     label_map: dict[str, Any] | None = None,
     theme_by_label: dict[str, str] | None = None,
+    start_index: int = -1,
 ) -> AcousticEvent | None:
     if not member_chunks:
         return None
@@ -133,11 +192,6 @@ def finalize_event(
     if len(member_chunks) < min_chunks:
         return None
 
-    tire = cfg.get("tire_hiss") or {}
-    confused = {str(x) for x in (tire.get("source_labels") or [])}
-    override_label = str(tire.get("target_label") or "Vehicle / Tire Rolling")
-    confused_max = float(tire.get("confused_min_event_max_dba", 52.0))
-
     votes = [c.vote_label for c in member_chunks if c.vote_label]
     dominant: str | None = None
     if votes:
@@ -147,12 +201,25 @@ def finalize_event(
     lafmaxes = [c.lafmax for c in member_chunks if c.lafmax is not None]
     max_laf = max(lafmaxes) if lafmaxes else None
 
-    if dominant in confused and max_dba > confused_max:
-        resolved = override_label
-    elif dominant:
+    applied_rule: str | None = None
+    if dominant:
         resolved = dominant
+        rule = match_relabel_rule(
+            dominant,
+            votes=votes,
+            max_dba=max_dba,
+            rules=relabel_rules(cfg),
+            theme_by_label=themes,
+        )
+        if rule is not None:
+            resolved = str(rule["target_label"])
+            applied_rule = str(rule.get("name") or "rule")
     else:
         resolved = MACRO_UNCLASSIFIED
+    peak_chunk = max(
+        member_chunks,
+        key=lambda c: c.lafmax if c.lafmax is not None else c.dba,
+    )
 
     macro = label_to_macro(resolved, label_map=cfg, theme_by_label=themes)
     # Prefer timestamp span; fall back to nominal chunk duration.
@@ -177,7 +244,24 @@ def finalize_event(
         macro=macro,
         vote_labels=votes,
         bridged_gap_chunks=bridged_gap_chunks,
+        start_index=start_index,
+        end_index=start_index + len(member_chunks) - 1 if start_index >= 0 else -1,
+        applied_rule=applied_rule,
+        source_file=peak_chunk.source_file,
+        peak_utc=peak_chunk.created_at,
+        peak_local=format_local(peak_chunk.dt_local),
     )
+
+
+# Consecutive chunks further apart than this (seconds) never share an event,
+# e.g. two recordings in one selection or a capture gap inside a file.
+MAX_CHUNK_STEP_S = 5.0
+
+
+def _breaks_event(prev: AcousticChunk, nxt: AcousticChunk) -> bool:
+    if prev.source_file != nxt.source_file:
+        return True
+    return (nxt.dt_utc - prev.dt_utc).total_seconds() > MAX_CHUNK_STEP_S
 
 
 def segment_acoustic_events(
@@ -186,7 +270,12 @@ def segment_acoustic_events(
     label_map: dict[str, Any] | None = None,
     theme_by_label: dict[str, str] | None = None,
 ) -> list[AcousticEvent]:
-    """Group continuous elevated-energy chunks into acoustic events."""
+    """Group continuous elevated-energy chunks into acoustic events.
+
+    Up to ``max_gap_chunks`` quieter chunks are bridged inside an event; quiet
+    chunks at the end are trimmed. A time gap or a different source file always
+    ends the current event.
+    """
     cfg = label_map or load_label_map()
     themes = theme_by_label if theme_by_label is not None else load_display_theme_map()
     seg = cfg.get("segmentation") or {}
@@ -195,28 +284,38 @@ def segment_acoustic_events(
 
     events: list[AcousticEvent] = []
     current: list[AcousticChunk] = []
+    current_start = -1
     quiet_gap = 0
     bridged = 0
 
-    def _close() -> None:
+    def _flush() -> None:
         nonlocal current, quiet_gap, bridged
-        finished = finalize_event(
-            current,
-            bridged_gap_chunks=bridged,
-            label_map=cfg,
-            theme_by_label=themes,
-        )
-        if finished is not None:
-            events.append(finished)
+        while current and current[-1].dba < threshold:
+            current.pop()
+        if current:
+            finished = finalize_event(
+                current,
+                bridged_gap_chunks=bridged,
+                label_map=cfg,
+                theme_by_label=themes,
+                start_index=current_start,
+            )
+            if finished is not None:
+                events.append(finished)
         current = []
         quiet_gap = 0
         bridged = 0
 
-    for chunk in chunks:
-        active = chunk.dba >= threshold
-        if active:
+    prev: AcousticChunk | None = None
+    for idx, chunk in enumerate(chunks):
+        if current and prev is not None and _breaks_event(prev, chunk):
+            _flush()
+        prev = chunk
+        if chunk.dba >= threshold:
             if current and quiet_gap:
                 bridged += quiet_gap
+            if not current:
+                current_start = idx
             quiet_gap = 0
             current.append(chunk)
             continue
@@ -228,21 +327,7 @@ def segment_acoustic_events(
         if quiet_gap <= max_gap:
             current.append(chunk)
             continue
-        # Gap exceeded: finalize with already-bridged quiet inside; exclude this chunk.
-        bridged += max_gap
-        _close()
+        _flush()
 
-    if current:
-        # Trailing quiet inside grace: trim them before finalize for cleaner end.
-        trailing = 0
-        for c in reversed(current):
-            if c.dba < threshold:
-                trailing += 1
-            else:
-                break
-        if 0 < trailing <= max_gap:
-            current = current[:-trailing]
-            bridged += trailing
-        _close()
-
+    _flush()
     return events

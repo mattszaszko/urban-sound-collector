@@ -6,8 +6,9 @@ Urban Sound Collector ("noiserisk" in the UI): a Raspberry Pi edge collector for
 
 - `main.py` — collector CLI: ALSA capture → loudness/spectrum/YAMNet (optional CLAP/DASM) → JSONL events.
 - `core/` — pipeline modules (`loudness.py`, `spectrum.py`, `yamnet_preprocess.py`, `classifier_*.py`, `events.py`, `recording_overview.py`, …).
-- `core/report/` — dashboard report aggregation: `aggregate.py` (builds `zone_a/b/c`), `comfort.py` (A–E rating), `lived_experience.py`, `copy.py` (briefing text), `segment.py`, `macros.py`.
-- `web/app.py` — FastAPI server; `web/auth.py` (admin/viewer sessions); `web/templates/index.html` is a single large file holding all HTML, CSS and JS for every page.
+- `core/report/` — dashboard report aggregation: `aggregate.py` (builds `zone_a/b/c`), `comfort.py` (A–E rating), `lived_experience.py`, `copy.py` (briefing text), `segment.py` (events + relabel rules), `macros.py`, `votes.py` + `label_settings.py` (label map with local UI edits), `periods.py`.
+- `core/label_summary.py` — per-recording `<name>.labels.json` label counts (written by the collector, back-filled by `web/labels.py`).
+- `web/app.py` — FastAPI server; `web/auth.py` (admin/viewer sessions); `web/labels.py` (Sound labels API + summary backfill); `web/templates/index.html` is a single large file holding all HTML, CSS and JS for every page.
 - `config/*.json`, `models/` — label maps, prompts, bundled `yamnet.tflite`. Large CLAP/DASM weights are gitignored (`scripts/download_clap_models.py`).
 - `recordings/`, `logs/`, `.env` — local only, gitignored.
 
@@ -47,7 +48,10 @@ Known limitation: opening Inspect on a long, still-running recording re-parses t
 - **Lden is internal only.** `core/report/lived_experience.py` computes EU Lden for scoring, but the UI must never show the word "Lden" or its raw value. The payload may keep `metrics.lden_db` for tests and debugging; the renderer ignores it.
 - **Lived Experience card** (`zone_a.lived_experience`, rendered under the Soundscape briefing): four cards — Sleep, Home office, Baby, WHO guideline. Fixed Dutch glazing assumptions: windows closed −30 dB, open −15 dB (indoor estimates, not measurements). WHO card compares outdoor night (≤45 dBA) and around-the-clock (≤53 dBA) road-traffic limits, showing Measured / WHO limit / Difference with a consistently placed verdict tag. Keep copy short; one sentence per card.
 - Card icons are Material Symbols Outlined (`bedtime`, `laptop_mac`, `crib`, `health_and_safety`), loaded from Google Fonts in `index.html`.
-- **Top 3 disturbances** render at the bottom of "What is making the noise?" (Zone C), below the time-budget charts, not in the executive summary.
+- **Top 3 disturbances** render at the bottom of "What is making the noise?" (Zone C), below the time-budget bars and the Sound events card, not in the executive summary.
+- **Categories are event-based.** Every reading inside an acoustic event takes the event's voted (and rule-adjusted) label; readings below the threshold outside events are "Quiet background". The catch-all "Unclassified / Ambient" is never shown: shares are a percentage of *all* recorded time and must not be renormalized, so visible shares may sum to < 100% (bars, not pies; a header line states the hidden share).
+- **Relabel rules** live in `relabel_rules` in `config/dashboard_label_map.json` (tire hiss, wet road from water labels, wet road from rain only with ≥ 20% vehicle votes).
+- **Label settings** (Settings → Sound labels) save to untracked `config/local/label_settings.json`, layered over the tracked label map so `git pull` never conflicts. Seen counts come from `.labels.json` summaries; never parse whole recordings inside a request.
 - The comfort A–E scoring (`comfort.py`) is separate from the lived-experience badges; don't merge them.
 - Branding is "noiserisk" with a Beta badge; assets are in `web/static/`.
 - Time zone for reports comes from `SITE_TIMEZONE` (default `Europe/Amsterdam`); every report module uses the EU periods from `core/report/periods.py` (day 07–19, evening 19–23, night 23–07; "daytime" = 07–23). Sleep/WHO night verdicts and Lden require coverage (a full night = ≥ 6 h of 23–07; Lden needs ≥ 75% of each period) and are never extrapolated from partial data.

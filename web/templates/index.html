@@ -661,12 +661,67 @@
   .report-options .field-note{margin-top:.25rem}
   .report-threshold-fields{display:none;margin-top:.55rem}
   .report-threshold-fields.active{display:block}
-  .report-pie-wrap{display:grid;grid-template-columns:1fr;gap:.75rem;margin:.35rem 0 .65rem}
-  .report-pie-panel{background:var(--bg);border:1px solid var(--border);border-radius:8px;
-                    padding:.55rem .65rem .75rem}
-  .report-pie-panel h3{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;
-                       color:var(--muted);margin:0 0 .35rem;font-weight:600}
-  .report-pie-box{position:relative;height:220px}
+  .budget-bars{display:flex;flex-direction:column;gap:.45rem;margin:.35rem 0 .65rem;
+               padding:.65rem .75rem;background:var(--bg);border:1px solid var(--border);
+               border-radius:8px}
+  .budget-bar-row{display:grid;grid-template-columns:minmax(8rem,11rem) 1fr 7.5rem;gap:.6rem;
+                  align-items:center;font-size:.78rem}
+  .budget-bar-row .bb-label{display:flex;align-items:center;gap:.35rem;min-width:0}
+  .budget-bar-row .bb-label .leg-icon{width:15px;height:15px;flex:0 0 15px;display:inline-flex}
+  .budget-bar-row .bb-label .leg-icon svg{width:100%;height:100%}
+  .budget-bar-row .bb-track{height:.7rem;background:var(--border);border-radius:999px;overflow:hidden}
+  .budget-bar-row .bb-track > i{display:block;height:100%;border-radius:999px;
+                                transition:width .9s cubic-bezier(.2,.8,.2,1)}
+  .budget-bar-row .bb-val{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+  .budget-bar-row .bb-val strong{color:var(--text);font-weight:650}
+  .budget-period-grid{display:grid;grid-template-columns:1fr;gap:.65rem}
+  .budget-period h3{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;
+                    color:var(--muted);margin:0 0 .1rem;font-weight:600}
+  .budget-period .budget-bar-row{grid-template-columns:minmax(7rem,9rem) 1fr 3.2rem}
+  .budget-period .bb-dur{display:none}
+  .report-budget-hidden{font-size:.72rem;color:var(--muted);margin:.1rem 0 .4rem;line-height:1.4}
+  .events-panel{background:var(--bg);border:1px solid var(--border);border-radius:8px;
+                padding:.65rem .75rem .75rem;margin:0 0 .75rem}
+  .events-panel .k{font-size:.65rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+  .events-panel .events-intro{font-size:.74rem;color:var(--muted);margin:.25rem 0 .6rem;line-height:1.4}
+  .events-table{width:100%;border-collapse:collapse;font-size:.76rem;margin-bottom:.7rem}
+  .events-table th{font-size:.62rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);
+                   text-align:left;font-weight:600;padding:.25rem .35rem;border-bottom:1px solid var(--border)}
+  .events-table td{padding:.35rem;border-bottom:1px solid var(--border);vertical-align:middle;
+                   font-variant-numeric:tabular-nums}
+  .events-table td.cat{display:flex;align-items:center;gap:.35rem}
+  .events-table td.cat .leg-icon{width:15px;height:15px;display:inline-flex}
+  .events-lists{display:grid;grid-template-columns:1fr;gap:.65rem}
+  .events-list h4{margin:0 0 .3rem;font-size:.7rem;font-weight:650;color:var(--text)}
+  .events-list ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:.3rem}
+  .events-list li{display:grid;grid-template-columns:1fr auto;gap:.1rem .5rem;font-size:.74rem;
+                  padding:.35rem .45rem;border:1px solid var(--border);border-radius:6px;
+                  background:var(--surface)}
+  .events-list li .ev-label{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .events-list li .ev-level{font-variant-numeric:tabular-nums;font-weight:650}
+  .events-list li .ev-meta{grid-column:1 / -1;color:var(--muted);font-size:.68rem}
+  .events-list li .ev-meta a{color:var(--accent)}
+  .events-rules{font-size:.72rem;color:var(--muted);margin-top:.55rem}
+  .labels-toolbar{display:flex;flex-wrap:wrap;gap:.55rem .75rem;align-items:flex-end;margin-bottom:.75rem}
+  .labels-toolbar label{display:block;font-size:.7rem;font-weight:600;color:var(--muted);margin-bottom:.2rem}
+  .labels-toolbar input,.labels-toolbar select{margin:0}
+  .labels-toolbar input[type="search"]{min-width:12rem}
+  .labels-toolbar input[type="number"]{width:6.5rem}
+  .labels-bulk{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;font-size:.76rem;
+               margin-bottom:.75rem;color:var(--muted)}
+  .labels-bulk select{margin:0;max-width:14rem}
+  .labels-status{font-size:.72rem;color:var(--muted);margin-bottom:.6rem}
+  .labels-table-wrap{max-height:60vh;overflow:auto;border:1px solid var(--border);border-radius:8px}
+  .labels-table{width:100%;border-collapse:collapse;font-size:.78rem}
+  .labels-table th{position:sticky;top:0;background:var(--surface);z-index:1;text-align:left;
+                   font-size:.62rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);
+                   padding:.45rem .55rem;border-bottom:1px solid var(--border)}
+  .labels-table td{padding:.35rem .55rem;border-bottom:1px solid var(--border);vertical-align:middle}
+  .labels-table td .sub{font-size:.66rem;color:var(--muted)}
+  .labels-table select{margin:0;width:100%;min-width:11rem}
+  .labels-table input[type="number"]{margin:0;width:5.5rem}
+  .labels-table tr.changed td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+  .labels-table td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   .report-stack-box{position:relative;height:280px;background:var(--bg);
                     border:1px solid var(--border);border-radius:8px;padding:.35rem;
                     margin:.35rem 0 .65rem}
@@ -683,9 +738,8 @@
   #rpt-budget-total.active,#rpt-budget-daynight.active,#rpt-budget-hourly.active{display:block}
   @media(min-width:640px){
     .report-options-grid{grid-template-columns:1fr 1fr}
-    .report-pie-wrap.dual{grid-template-columns:1fr 1fr}
-    .report-pie-wrap.triple{grid-template-columns:1fr 1fr 1fr}
-    .report-pie-box{height:240px}
+    .budget-period-grid{grid-template-columns:1fr 1fr 1fr}
+    .events-lists{grid-template-columns:1fr 1fr}
   }
   .takeaway-box{margin-top:0;padding:.9rem 1rem;border:1px solid var(--border);
                 border-radius:8px;background:var(--bg);font-size:.86rem;line-height:1.55;
@@ -1171,6 +1225,7 @@
           <a class="nav-link{% if nav == 'settings-recording' %} active{% endif %}" href="/settings/recording" data-nav="settings-recording"{% if nav == 'settings-recording' %} aria-current="page"{% endif %}>Recording Options</a>
           <a class="nav-link{% if nav == 'settings-ml' %} active{% endif %}" href="/settings/ml" data-nav="settings-ml"{% if nav == 'settings-ml' %} aria-current="page"{% endif %}>ML Settings</a>
           <a class="nav-link{% if nav == 'settings-data' %} active{% endif %}" href="/settings/data" data-nav="settings-data"{% if nav == 'settings-data' %} aria-current="page"{% endif %}>Data settings</a>
+          <a class="nav-link{% if nav == 'settings-labels' %} active{% endif %}" href="/settings/labels" data-nav="settings-labels"{% if nav == 'settings-labels' %} aria-current="page"{% endif %}>Sound labels</a>
         </div>
       </div>
     </nav>
@@ -1206,7 +1261,7 @@
         <path stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/>
       </svg>
     </button>
-    <span class="topbar-path" id="topbar-path">{% if page == 'record' %}record{% elif page == 'data' %}data-store{% elif page == 'settings-system' %}settings / system{% elif page == 'settings-recording' %}settings / options{% elif page == 'settings-ml' %}settings / ml{% elif page == 'settings-data' %}settings / data{% elif page == 'analyze' %}inspect{% elif page == 'report' %}report{% else %}{{ page }}{% endif %}</span>
+    <span class="topbar-path" id="topbar-path">{% if page == 'record' %}record{% elif page == 'data' %}data-store{% elif page == 'settings-system' %}settings / system{% elif page == 'settings-recording' %}settings / options{% elif page == 'settings-ml' %}settings / ml{% elif page == 'settings-data' %}settings / data{% elif page == 'settings-labels' %}settings / labels{% elif page == 'analyze' %}inspect{% elif page == 'report' %}report{% else %}{{ page }}{% endif %}</span>
   </div>
   <div class="topbar-right">
     {% if user_role == 'viewer' %}
@@ -1711,46 +1766,27 @@
       </div>
     </div>
     <div class="report-budget-meta" id="rpt-budget-meta"></div>
+    <div class="report-budget-hidden" id="rpt-budget-hidden"></div>
     <div class="report-budget-legend" id="rpt-budget-legend" aria-label="Time budget categories"></div>
     <div id="rpt-budget-total" class="active">
-      <div class="overview-chart-note">Time budget for the whole selection (includes Relative silence)</div>
-      <div class="report-pie-wrap">
-        <div class="report-pie-panel">
-          <div class="report-pie-box">
-            <canvas id="report-budget-total-chart" aria-label="Total time budget pie"></canvas>
-          </div>
-        </div>
-      </div>
+      <div class="overview-chart-note">Share of all recorded time in this selection</div>
+      <div class="budget-bars" id="rpt-bars-total"></div>
     </div>
     <div id="rpt-budget-daynight">
-      <div class="overview-chart-note">Day (07:00–18:59), evening (19:00–22:59) and night (23:00–06:59) local time</div>
-      <div class="report-pie-wrap triple">
-        <div class="report-pie-panel">
-          <h3>Day</h3>
-          <div class="report-pie-box">
-            <canvas id="report-budget-day-chart" aria-label="Day time budget pie"></canvas>
-          </div>
-        </div>
-        <div class="report-pie-panel">
-          <h3>Evening</h3>
-          <div class="report-pie-box">
-            <canvas id="report-budget-evening-chart" aria-label="Evening time budget pie"></canvas>
-          </div>
-        </div>
-        <div class="report-pie-panel">
-          <h3>Night</h3>
-          <div class="report-pie-box">
-            <canvas id="report-budget-night-chart" aria-label="Night time budget pie"></canvas>
-          </div>
-        </div>
+      <div class="overview-chart-note">Share of each period’s recorded time · day 07:00–18:59, evening 19:00–22:59, night 23:00–06:59</div>
+      <div class="budget-period-grid">
+        <div class="budget-period"><h3>Day</h3><div class="budget-bars" id="rpt-bars-day"></div></div>
+        <div class="budget-period"><h3>Evening</h3><div class="budget-bars" id="rpt-bars-evening"></div></div>
+        <div class="budget-period"><h3>Night</h3><div class="budget-bars" id="rpt-bars-night"></div></div>
       </div>
     </div>
     <div id="rpt-budget-hourly">
-      <div class="overview-chart-note">100% stacked composition for each local hour of the recording span</div>
+      <div class="overview-chart-note">Composition of each local hour; the empty top of a column is unidentified time</div>
       <div class="report-stack-box">
         <canvas id="report-budget-hourly-chart" aria-label="Hourly time budget stacked bars"></canvas>
       </div>
     </div>
+    <div id="rpt-zone-c-events"></div>
     <div id="rpt-zone-c-disturbances"></div>
   </div>
   <div class="card report-zone" id="report-methodology-zone">
@@ -1804,22 +1840,40 @@
         </p>
         <p>
           <strong>Top 3 disturbances</strong> (loudest moments) appear under
-          <em>What is making the noise?</em> below the time-budget charts, ranked by
-          LAFmax with Inspect links into the recording timeline.
+          <em>What is making the noise?</em> below the charts and the sound-events card,
+          ranked by LAFmax with Inspect links into the recording timeline. Each is named
+          after the sound event it belongs to; a peak with no usable label shows as
+          <em>Unidentified sound</em>.
         </p>
         <p>
-          <strong>Time budget charts</strong> classify every chunk: gated chunks count as
-          <em>Relative silence</em>; otherwise the chunk’s eligible YAMNet label is mapped
-          to a macro category (Traffic &amp; Transit, Human &amp; Community, and so on).
-          Shares are duration-weighted (chunk count × ~1&nbsp;s), including silence.
-          The <em>By period</em> view splits them into day, evening and night.
+          <strong>Sound events</strong> are continuous runs of ~1&nbsp;s readings at or
+          above the active dBA threshold, with up to <em>max gap</em> quieter readings
+          bridged inside one event. A time gap or a different recording always ends an
+          event, and events shorter than the minimum length are dropped. The threshold is
+          a fixed dBA value or the selection’s L90 plus an offset (Data settings). Each
+          event is named by the YAMNet label most of its readings agreed on; readings
+          only vote when their label passes its confidence threshold and isn’t ignored
+          (Settings → Sound labels).
         </p>
         <p>
-          <strong>Acoustic events</strong> are continuous runs of chunks at or above the
-          active dBA threshold, with up to <em>max gap</em> quieter chunks bridged inside
-          one event. Events shorter than the minimum length are dropped. The active
-          threshold is either a fixed dBA value or selection L90 plus an offset — set on
-          the Data tab before you generate the report.
+          <strong>Special rules</strong> correct labels that YAMNet commonly confuses in
+          street recordings. <em>Tire noise:</em> an event voted Wind, White noise or
+          Mechanical fan that peaks above 52&nbsp;dBA becomes traffic. <em>Wet road:</em> an
+          event voted Ocean, Waves, Stream, Water, Splash or similar becomes traffic, since
+          those sounds are unlikely in a city; an event voted Rain, Raindrop, Rain on surface
+          or Drip becomes traffic only when at least 20% of its readings were vehicle
+          labels, so real rain stays Environmental &amp; Weather.
+        </p>
+        <p>
+          <strong>What is making the noise?</strong> labels every reading by its event: all
+          seconds of a passing truck count as that truck. Readings below the threshold
+          outside events (or with the gate closed) are <em>Quiet background</em>. Short
+          loud blips that don’t form an event keep their own label. Shares are a
+          percentage of <em>all</em> recorded time and are not rescaled: readings with no
+          usable label are hidden, so the visible shares can add up to less than 100%. The
+          header says how much was hidden. <em>By period</em> splits this into day, evening
+          and night; <em>By hour</em> shows each hour, where the empty top of a column is
+          the hidden part.
         </p>
         <p>
           Noise-profile hourly levels use energetic L<sub>eq</sub>; soft bands show
@@ -2304,6 +2358,65 @@
   </section>
 </div><!-- /panel-settings-data -->
 
+<!-- ── SETTINGS: Sound labels ── -->
+<div class="tab-panel{% if page == 'settings-labels' %} active{% endif %}" id="panel-settings-labels" role="tabpanel"{% if page != 'settings-labels' %} hidden{% endif %}>
+  <section class="data-card">
+    <div class="data-card-head">
+      <h3>Sound labels</h3>
+      <p>
+        Choose which report category each YAMNet label counts as, ignore labels, and set
+        per-label confidence. Changes apply to every report you generate, including reports
+        of older recordings. Labels left on <em>Default</em> follow the shipped mapping;
+        <em>Unidentified</em> labels are hidden from report charts.
+      </p>
+    </div>
+    <div class="data-card-body">
+      <div class="labels-toolbar">
+        <div>
+          <label for="labels-search">Search</label>
+          <input type="search" id="labels-search" placeholder="Label or theme…">
+        </div>
+        <div>
+          <label for="labels-filter">Show</label>
+          <select id="labels-filter"></select>
+        </div>
+        <div>
+          <label for="labels-global-conf">Global min confidence</label>
+          <input type="number" id="labels-global-conf" min="0" max="1" step="0.05">
+        </div>
+      </div>
+      <div class="labels-bulk">
+        Move every label of theme
+        <select id="labels-bulk-theme"></select>
+        to
+        <select id="labels-bulk-category"></select>
+        <button type="button" class="btn btn-secondary" id="labels-bulk-apply" style="width:auto;margin:0">Apply</button>
+      </div>
+      <div class="labels-status" id="labels-status">Loading…</div>
+      <div class="labels-table-wrap">
+        <table class="labels-table">
+          <thead>
+            <tr>
+              <th>Label</th>
+              <th>Category</th>
+              <th>Min confidence</th>
+              <th style="text-align:right">Seen</th>
+            </tr>
+          </thead>
+          <tbody id="labels-tbody"></tbody>
+        </table>
+      </div>
+      <div class="btn-row" style="margin-top:.85rem">
+        <button type="button" class="btn btn-start" id="labels-save-btn" disabled>Save changes</button>
+        <button type="button" class="btn btn-secondary" id="labels-export-btn">↓ Export JSON</button>
+        <button type="button" class="btn btn-secondary" id="labels-import-btn">↑ Import JSON</button>
+        <button type="button" class="btn btn-secondary" id="labels-reset-btn">Reset to defaults</button>
+        <input type="file" id="labels-import-file" accept="application/json,.json" hidden>
+      </div>
+    </div>
+  </section>
+</div><!-- /panel-settings-labels -->
+
 </div><!-- /.main-inner -->
 </main>
 </div><!-- /.main-column -->
@@ -2498,8 +2611,7 @@ function refreshChartsForColorMode() {
     applyChartScaleColors(reportHourlyChart);
     reportHourlyChart.update('none');
   }
-  [reportBudgetTotalChart, reportBudgetDayChart, reportBudgetEveningChart,
-   reportBudgetNightChart, reportBudgetHourlyChart]
+  [reportBudgetHourlyChart]
     .filter(Boolean)
     .forEach((chart) => {
       applyBudgetDatasetColors(chart);
@@ -2551,10 +2663,6 @@ function setColorMode(mode) {
 let loudnessChart = null;
 let overviewChart = null;
 let reportHourlyChart = null;
-let reportBudgetTotalChart = null;
-let reportBudgetDayChart = null;
-let reportBudgetEveningChart = null;
-let reportBudgetNightChart = null;
 let reportBudgetHourlyChart = null;
 let reportDisturbanceCharts = [];
 let reportZoneC = null;
@@ -2569,6 +2677,235 @@ let reportBudgetView = 'total';
   });
 })();
 
+// ── Settings → Sound labels ───────────────────────────────────────
+const labelsState = { data: null, local: { min_confidence: null, labels: {} }, dirty: false };
+
+function labelsCategoryName(cat, data) {
+  if (cat === 'ignore') return 'Ignore';
+  if (data && cat === data.unidentified_category) return 'Unidentified (hidden)';
+  return cat || '—';
+}
+
+function labelsEntry(label) {
+  return labelsState.local.labels[label] || {};
+}
+
+function labelsSetEntry(label, patch) {
+  const next = { ...labelsEntry(label), ...patch };
+  Object.keys(next).forEach((k) => {
+    if (next[k] === null || next[k] === '' || next[k] === undefined) delete next[k];
+  });
+  if (Object.keys(next).length) labelsState.local.labels[label] = next;
+  else delete labelsState.local.labels[label];
+  labelsMarkDirty();
+}
+
+function labelsMarkDirty(dirty = true) {
+  labelsState.dirty = dirty;
+  const btn = document.getElementById('labels-save-btn');
+  if (btn) btn.disabled = !dirty || !(labelsState.data && labelsState.data.editable);
+}
+
+function labelsEffectiveCategory(row) {
+  return labelsEntry(row.label).category || row.default_category;
+}
+
+function renderLabelsFilters() {
+  const data = labelsState.data;
+  const filter = document.getElementById('labels-filter');
+  const bulkTheme = document.getElementById('labels-bulk-theme');
+  const bulkCat = document.getElementById('labels-bulk-category');
+  const prev = filter.value || 'seen';
+  const cats = data.categories || [];
+  filter.innerHTML = [
+    ['seen', 'Seen in recordings'],
+    ['all', 'All labels'],
+    ['changed', 'Changed here'],
+    ['unidentified', 'Unidentified (hidden)'],
+    ['ignore', 'Ignored'],
+    ...cats.map((c) => [`cat:${c}`, c]),
+  ].map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join('');
+  filter.value = prev;
+  bulkTheme.innerHTML = (data.themes || [])
+    .map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+  bulkCat.innerHTML = [['', 'Default'], ...cats.map((c) => [c, c]), ['ignore', 'Ignore']]
+    .map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join('');
+}
+
+function renderLabelsTable() {
+  const data = labelsState.data;
+  const tbody = document.getElementById('labels-tbody');
+  if (!data || !tbody) return;
+  const q = (document.getElementById('labels-search').value || '').trim().toLowerCase();
+  const filter = document.getElementById('labels-filter').value || 'seen';
+  const cats = data.categories || [];
+  const rows = (data.labels || []).filter((r) => {
+    if (q && !r.label.toLowerCase().includes(q) && !(r.theme || '').toLowerCase().includes(q)) return false;
+    const eff = labelsEffectiveCategory(r);
+    if (filter === 'seen') return r.seen > 0;
+    if (filter === 'changed') return Boolean(labelsState.local.labels[r.label]);
+    if (filter === 'unidentified') return eff === data.unidentified_category;
+    if (filter === 'ignore') return eff === 'ignore';
+    if (filter.startsWith('cat:')) return eff === filter.slice(4);
+    return true;
+  }).sort((a, b) => (b.seen - a.seen) || a.label.localeCompare(b.label));
+  const disabled = data.editable ? '' : ' disabled';
+  const globalConf = labelsState.local.min_confidence ?? data.default_min_confidence;
+  tbody.innerHTML = rows.map((r) => {
+    const entry = labelsEntry(r.label);
+    const idx = data.labels.indexOf(r);
+    const opts = [
+      ['', `Default (${labelsCategoryName(r.default_category, data)})`],
+      ...cats.map((c) => [c, c]),
+      ['ignore', 'Ignore'],
+    ].map(([v, t]) => `<option value="${escapeHtml(v)}"${(entry.category || '') === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('');
+    const conf = entry.min_confidence != null ? entry.min_confidence : '';
+    const seen = r.seen
+      ? `${r.seen.toLocaleString()}<div class="sub">${r.seen_passing.toLocaleString()} passed</div>`
+      : '<span class="sub">—</span>';
+    return `<tr class="${labelsState.local.labels[r.label] ? 'changed' : ''}">
+      <td>${escapeHtml(r.label)}<div class="sub">${escapeHtml(r.theme || '')}</div></td>
+      <td><select data-label-idx="${idx}" data-field="category"${disabled}>${opts}</select></td>
+      <td><input type="number" min="0" max="1" step="0.05" data-label-idx="${idx}" data-field="min_confidence"
+                 placeholder="${Number(globalConf).toFixed(2)}" value="${conf}"${disabled}></td>
+      <td class="num">${seen}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="4" class="sub">No labels match.</td></tr>';
+}
+
+function renderLabelsStatus() {
+  const data = labelsState.data;
+  const el = document.getElementById('labels-status');
+  if (!el || !data) return;
+  const bf = data.backfill || {};
+  const bits = [`Seen counts from ${data.recordings_summarized} recording${data.recordings_summarized === 1 ? '' : 's'}`];
+  if (bf.running) bits.push(`counting older recordings… ${bf.done}/${bf.total}`);
+  if (!data.editable) bits.push('read-only for viewers');
+  bits.push('“passed” = readings at or above the label’s confidence threshold');
+  el.textContent = bits.join(' · ');
+  if (bf.running) {
+    clearTimeout(labelsState.pollTimer);
+    labelsState.pollTimer = setTimeout(() => loadLabelsPage({ keepEdits: true }), 4000);
+  }
+}
+
+async function loadLabelsPage({ keepEdits = false } = {}) {
+  try {
+    const res = await fetch('/api/labels');
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'load failed');
+    labelsState.data = data;
+    if (!keepEdits || !labelsState.dirty) {
+      labelsState.local = {
+        min_confidence: data.local.min_confidence ?? null,
+        labels: JSON.parse(JSON.stringify(data.local.labels || {})),
+      };
+      labelsMarkDirty(false);
+    }
+    const g = document.getElementById('labels-global-conf');
+    g.placeholder = Number(data.default_min_confidence).toFixed(2);
+    g.value = labelsState.local.min_confidence ?? '';
+    g.disabled = !data.editable;
+    ['labels-bulk-apply', 'labels-import-btn', 'labels-reset-btn'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.disabled = !data.editable;
+    });
+    renderLabelsFilters();
+    renderLabelsTable();
+    renderLabelsStatus();
+  } catch (e) {
+    const el = document.getElementById('labels-status');
+    if (el) el.textContent = `Could not load labels: ${e.message}`;
+  }
+}
+
+(function initLabelsPage() {
+  const tbody = document.getElementById('labels-tbody');
+  if (!tbody) return;
+  tbody.addEventListener('change', (ev) => {
+    const t = ev.target;
+    const idx = Number(t.dataset.labelIdx);
+    const row = labelsState.data && labelsState.data.labels[idx];
+    if (!row) return;
+    if (t.dataset.field === 'category') labelsSetEntry(row.label, { category: t.value || null });
+    if (t.dataset.field === 'min_confidence') {
+      const v = t.value === '' ? null : Math.max(0, Math.min(1, Number(t.value)));
+      labelsSetEntry(row.label, { min_confidence: Number.isFinite(v) ? v : null });
+    }
+    const tr = t.closest('tr');
+    if (tr) tr.classList.toggle('changed', Boolean(labelsState.local.labels[row.label]));
+  });
+  document.getElementById('labels-search').addEventListener('input', renderLabelsTable);
+  document.getElementById('labels-filter').addEventListener('change', renderLabelsTable);
+  document.getElementById('labels-global-conf').addEventListener('change', (ev) => {
+    const v = ev.target.value === '' ? null : Math.max(0, Math.min(1, Number(ev.target.value)));
+    labelsState.local.min_confidence = Number.isFinite(v) ? v : null;
+    labelsMarkDirty();
+    renderLabelsTable();
+  });
+  document.getElementById('labels-bulk-apply').addEventListener('click', () => {
+    const theme = document.getElementById('labels-bulk-theme').value;
+    const cat = document.getElementById('labels-bulk-category').value;
+    (labelsState.data.labels || []).filter((r) => r.theme === theme)
+      .forEach((r) => labelsSetEntry(r.label, { category: cat || null }));
+    renderLabelsTable();
+  });
+  document.getElementById('labels-save-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('labels-save-btn');
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/labels', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(labelsState.local),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      labelsMarkDirty(false);
+      await loadLabelsPage();
+      document.getElementById('labels-status').textContent += ' · Saved. New reports use these settings.';
+    } catch (e) {
+      labelsMarkDirty(true);
+      document.getElementById('labels-status').textContent = `Save failed: ${e.message}`;
+    }
+  });
+  document.getElementById('labels-export-btn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(labelsState.local, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'label_settings.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  const fileInput = document.getElementById('labels-import-file');
+  document.getElementById('labels-import-btn').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      labelsState.local = {
+        min_confidence: parsed.min_confidence ?? null,
+        labels: parsed.labels && typeof parsed.labels === 'object' ? parsed.labels : {},
+      };
+      labelsMarkDirty();
+      document.getElementById('labels-global-conf').value = labelsState.local.min_confidence ?? '';
+      renderLabelsTable();
+      document.getElementById('labels-status').textContent = 'Imported — review, then Save changes.';
+    } catch (e) {
+      document.getElementById('labels-status').textContent = `Import failed: ${e.message}`;
+    }
+    fileInput.value = '';
+  });
+  document.getElementById('labels-reset-btn').addEventListener('click', () => {
+    if (!window.confirm('Reset every label to the shipped defaults? This takes effect when you save.')) return;
+    labelsState.local = { min_confidence: null, labels: {} };
+    document.getElementById('labels-global-conf').value = '';
+    labelsMarkDirty();
+    renderLabelsTable();
+  });
+})();
+
 // ── Path-based page navigation (sidebar) ──────────────────────────
 const PAGE_PATHS = {
   record: '/record',
@@ -2577,6 +2914,7 @@ const PAGE_PATHS = {
   'settings-recording': '/settings/recording',
   'settings-ml': '/settings/ml',
   'settings-data': '/settings/data',
+  'settings-labels': '/settings/labels',
 };
 const PAGE_CRUMBS = {
   record: 'record',
@@ -2585,6 +2923,7 @@ const PAGE_CRUMBS = {
   'settings-recording': 'settings / options',
   'settings-ml': 'settings / ml',
   'settings-data': 'settings / data',
+  'settings-labels': 'settings / labels',
   analyze: 'inspect',
   report: 'report',
 };
@@ -2593,6 +2932,7 @@ const SETTINGS_PAGES = new Set([
   'settings-recording',
   'settings-ml',
   'settings-data',
+  'settings-labels',
 ]);
 const tabPanels = {
   record: document.getElementById('panel-record'),
@@ -2601,6 +2941,7 @@ const tabPanels = {
   'settings-recording': document.getElementById('panel-settings-recording'),
   'settings-ml': document.getElementById('panel-settings-ml'),
   'settings-data': document.getElementById('panel-settings-data'),
+  'settings-labels': document.getElementById('panel-settings-labels'),
   analyze: document.getElementById('panel-analyze'),
   report: document.getElementById('panel-report'),
 };
@@ -2672,6 +3013,7 @@ function showPage(name, { push = false } = {}) {
       if (typeof loadTriggersPanel === 'function') loadTriggersPanel();
       if (typeof loadDasmSettings === 'function') loadDasmSettings();
     }
+    if (page === 'settings-labels' && typeof loadLabelsPage === 'function') loadLabelsPage();
     if (page === 'settings-system') {
       if (typeof startSystemHealthPolling === 'function') startSystemHealthPolling();
     } else if (typeof stopSystemHealthPolling === 'function') {
@@ -2755,6 +3097,7 @@ function pageFromPathname(pathname) {
   if (p === '/settings/recording') return 'settings-recording';
   if (p === '/settings/ml') return 'settings-ml';
   if (p === '/settings/data') return 'settings-data';
+  if (p === '/settings/labels') return 'settings-labels';
   if (p.startsWith('/analyze/')) return 'analyze';
   if (p === '/report') return 'report';
   return currentPageName();
@@ -5417,13 +5760,12 @@ const TIME_BUDGET_COLORS = {
   'Human & Community': '#f59e0b',
   'Environmental & Weather': '#22c55e',
   'Infrastructure & Mechanical': '#a855f7',
-  'Unclassified / Ambient': '#64748b',
 };
 
 function budgetColor(category, index) {
-  // Blend into the page/chart base so silence reads as “background”, not a loud slice.
-  if (category === 'Relative silence') {
-    return cssVar('--bg') || '#0f172a';
+  // Quiet background reads as a soft neutral, not a loud category colour.
+  if (category === 'Quiet background') {
+    return cssVar('--chart-gap') || '#94a3b8';
   }
   if (TIME_BUDGET_COLORS[category]) return TIME_BUDGET_COLORS[category];
   const fallback = ['#14b8a6', '#e11d48', '#6366f1', '#84cc16', '#f97316'];
@@ -5431,8 +5773,7 @@ function budgetColor(category, index) {
 }
 
 function budgetLegendInk(category, index) {
-  // Chart silence uses --bg (invisible as ink); legend icons need a readable mute tone.
-  if (category === 'Relative silence') {
+  if (category === 'Quiet background') {
     return cssVar('--muted') || '#94a3b8';
   }
   return budgetColor(category, index);
@@ -5457,7 +5798,7 @@ function budgetCategoryIcon(category, color) {
     // Gear
     return `<svg ${common} fill="${ink}"><path d="M19.1 12.6v-1.2l1.55-1.2c.15-.12.2-.32.12-.5l-1.45-2.5a.4.4 0 0 0-.48-.18l-1.85.75a6.4 6.4 0 0 0-1.05-.6l-.28-1.95A.4.4 0 0 0 14.25 4h-2.9a.4.4 0 0 0-.4.35l-.28 1.95c-.37.16-.72.36-1.05.6l-1.85-.75a.4.4 0 0 0-.48.18L5.84 8.83a.4.4 0 0 0 .12.5L7.5 10.5v1.2L5.96 12.9a.4.4 0 0 0-.12.5l1.45 2.5c.1.18.3.26.48.18l1.85-.75c.33.24.68.44 1.05.6l.28 1.95c.03.2.2.35.4.35h2.9c.2 0 .37-.15.4-.35l.28-1.95c.37-.16.72-.36 1.05-.6l1.85.75c.18.08.38 0 .48-.18l1.45-2.5a.4.4 0 0 0-.12-.5L19.1 12.6zM12.8 14.7a2.7 2.7 0 1 1 0-5.4 2.7 2.7 0 0 1 0 5.4z"/></svg>`;
   }
-  if (category === 'Relative silence') {
+  if (category === 'Quiet background') {
     // Soft mute / quiet
     return `<svg ${common} fill="none" stroke="${ink}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 3V7l-4 3H4z"/><path d="M16 9.5 20.5 14"/><path d="M20.5 9.5 16 14"/></svg>`;
   }
@@ -5471,7 +5812,7 @@ function budgetCategoryIcon(category, color) {
 
 function applyBudgetDatasetColors(chart) {
   if (!chart || !chart.data || !chart.data.datasets) return;
-  const silence = budgetColor('Relative silence', 0);
+  const silence = budgetColor('Quiet background', 0);
   const surface = cssVar('--surface') || '#0f172a';
   chart.data.datasets.forEach((ds) => {
     if (Array.isArray(ds.backgroundColor) && Array.isArray(chart.data.labels)) {
@@ -5480,7 +5821,7 @@ function applyBudgetDatasetColors(chart) {
       ds.borderColor = surface;
       return;
     }
-    if (ds.label === 'Relative silence') {
+    if (ds.label === 'Quiet background') {
       ds.backgroundColor = silence;
     } else if (typeof ds.label === 'string' && TIME_BUDGET_COLORS[ds.label]) {
       ds.backgroundColor = TIME_BUDGET_COLORS[ds.label];
@@ -5995,7 +6336,7 @@ function renderTopDisturbancesCard(rows) {
         <span class="dist-rank" aria-hidden="true">${i + 1}</span>
         <div class="dist-level">${fmtReportDb(row.lafmax_db)}</div>
       </div>
-      <div class="dist-cat">${row.category || 'Unclassified / Ambient'}</div>
+      <div class="dist-cat">${escapeHtml(row.category || 'Unidentified sound')}</div>
       <div class="dist-meta">${metaBits.join(' · ')}</div>
       ${inspect}
     </article>`;
@@ -6268,11 +6609,8 @@ function playBudgetChartIntro(chart) {
   if (!chart || chart.$introPlayed) return;
   chart.$introPlayed = true;
   try {
-    const isPie = chart.config && chart.config.type === 'doughnut';
-    chart.options.animation = isPie
-      ? BUDGET_PIE_ANIMATION
-      : { duration: 1100, easing: 'easeOutQuart' };
-    if (!isPie) chart.options.animations = BUDGET_BAR_ANIMATIONS;
+    chart.options.animation = { duration: 1100, easing: 'easeOutQuart' };
+    chart.options.animations = BUDGET_BAR_ANIMATIONS;
     chart.resize();
     chart.reset();
     chart.update();
@@ -6291,12 +6629,6 @@ function setReportBudgetView(view) {
   });
   // Play intro only once the panel is visible (charts built while hidden skip a sideways pop).
   requestAnimationFrame(() => {
-    if (next === 'total') playBudgetChartIntro(reportBudgetTotalChart);
-    if (next === 'daynight') {
-      playBudgetChartIntro(reportBudgetDayChart);
-      playBudgetChartIntro(reportBudgetEveningChart);
-      playBudgetChartIntro(reportBudgetNightChart);
-    }
     if (next === 'hourly') playBudgetChartIntro(reportBudgetHourlyChart);
   });
 }
@@ -6304,14 +6636,6 @@ function setReportBudgetView(view) {
 document.querySelectorAll('[data-budget-view]').forEach((btn) => {
   btn.addEventListener('click', () => setReportBudgetView(btn.getAttribute('data-budget-view')));
 });
-
-/** Doughnut: grow + rotate from the center (unfurl), not a side slide-in. */
-const BUDGET_PIE_ANIMATION = {
-  duration: 1100,
-  easing: 'easeOutQuart',
-  animateRotate: true,
-  animateScale: true,
-};
 
 /** Stacked bars: grow upward from y=0; disable horizontal fly-in. */
 const BUDGET_BAR_ANIMATIONS = {
@@ -6339,57 +6663,36 @@ const BUDGET_BAR_ANIMATIONS = {
   },
 };
 
-function upsertPieChart(existing, canvasId, rows) {
-  const canvas = document.getElementById(canvasId);
-  if (!canvas || typeof Chart === 'undefined') return destroyChart(existing);
-  const labels = (rows || []).map((r) => r.category);
-  const values = (rows || []).map((r) => Number(r.pct) || 0);
-  const colors = labels.map((lab, i) => budgetColor(lab, i));
-  const tooltipCb = {
-    label(ctx) {
-      const host = ctx.chart;
-      const row = ((host && host.$budgetRows) || [])[ctx.dataIndex] || {};
-      const pct = Number(ctx.parsed) || 0;
-      const secs = row.seconds != null ? ` · ${fmtHumanDuration(row.seconds)}` : '';
-      return ` ${ctx.label}: ${pct.toFixed(1)}%${secs}`;
-    },
-  };
-  if (existing) {
-    existing.data.labels = labels;
-    existing.data.datasets[0].data = values;
-    existing.data.datasets[0].backgroundColor = colors;
-    existing.data.datasets[0].borderColor = cssVar('--surface') || '#0f172a';
-    existing.$budgetRows = rows || [];
-    existing.$introPlayed = false;
-    existing.options.animation = false;
-    existing.update('none');
-    return existing;
+function renderBudgetBars(elId, rows, { emptyText = 'No recordings in this period' } = {}) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const list = (rows || []).filter((r) => Number(r.pct) > 0);
+  if (!list.length) {
+    el.innerHTML = `<div class="hint">${emptyText}</div>`;
+    return;
   }
-  const chart = new Chart(canvas.getContext('2d'), {
-    type: 'doughnut',
-    data: {
-      labels,
-      datasets: [{
-        data: values,
-        backgroundColor: colors,
-        borderWidth: 1,
-        borderColor: cssVar('--surface') || '#0f172a',
-      }],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      // Intro plays when the budget panel becomes visible (see playBudgetChartIntro).
-      animation: false,
-      plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: tooltipCb },
-      },
-    },
+  el.innerHTML = list.map((r, i) => {
+    const pct = Math.max(0, Math.min(100, Number(r.pct) || 0));
+    const ink = budgetLegendInk(r.category, i);
+    const dur = r.seconds != null ? `<span class="bb-dur"> · ${fmtHumanDuration(r.seconds)}</span>` : '';
+    return `<div class="budget-bar-row" title="${escapeHtml(r.category)}: ${pct.toFixed(1)}%">
+      <span class="bb-label"><span class="leg-icon">${budgetCategoryIcon(r.category, ink)}</span>${escapeHtml(r.category)}</span>
+      <span class="bb-track"><i style="width:0;background:${ink}" data-w="${pct}"></i></span>
+      <span class="bb-val"><strong>${pct.toFixed(pct < 10 ? 1 : 0)}%</strong>${dur}</span>
+    </div>`;
+  }).join('');
+  requestAnimationFrame(() => {
+    el.querySelectorAll('.bb-track > i').forEach((bar) => { bar.style.width = `${bar.dataset.w}%`; });
   });
-  chart.$budgetRows = rows || [];
-  chart.$introPlayed = false;
-  return chart;
+}
+
+function renderBudgetHidden(budget) {
+  const el = document.getElementById('rpt-budget-hidden');
+  if (!el) return;
+  const hidden = budget && budget.unidentified ? Number(budget.unidentified.total) : 0;
+  el.textContent = hidden > 0
+    ? `Shares are of all recorded time, so they don’t add up to 100%: about ${hidden.toFixed(hidden < 10 ? 1 : 0)}% couldn’t be identified and isn’t shown.`
+    : 'Shares are of all recorded time.';
 }
 
 function renderBudgetLegend(categories) {
@@ -6420,7 +6723,7 @@ function renderBudgetMeta(meta, budget) {
     `min event ${opts.min_event_chunks ?? seg.min_event_chunks ?? 2} chunk(s)`,
     `bridge ${opts.max_gap_chunks ?? seg.max_gap_chunks ?? 2}`,
     budget && budget.seconds_total != null
-      ? `${fmtHumanDuration(budget.seconds_total)} classified`
+      ? `${fmtHumanDuration(budget.seconds_total)} recorded`
       : null,
   ].filter(Boolean);
   el.textContent = bits.join(' · ');
@@ -6429,20 +6732,79 @@ function renderBudgetMeta(meta, budget) {
 function renderTimeBudget(zoneC, meta) {
   const budget = (zoneC && zoneC.time_budget) || {};
   renderBudgetMeta(meta, budget);
+  renderBudgetHidden(budget);
   renderBudgetLegend(budget.categories || []);
-  reportBudgetTotalChart = upsertPieChart(
-    reportBudgetTotalChart, 'report-budget-total-chart', budget.total || []
-  );
-  reportBudgetDayChart = upsertPieChart(
-    reportBudgetDayChart, 'report-budget-day-chart', budget.day || []
-  );
-  reportBudgetEveningChart = upsertPieChart(
-    reportBudgetEveningChart, 'report-budget-evening-chart', budget.evening || []
-  );
-  reportBudgetNightChart = upsertPieChart(
-    reportBudgetNightChart, 'report-budget-night-chart', budget.night || []
-  );
+  renderBudgetBars('rpt-bars-total', budget.total || [], { emptyText: 'No recordings selected' });
+  renderBudgetBars('rpt-bars-day', budget.day || []);
+  renderBudgetBars('rpt-bars-evening', budget.evening || []);
+  renderBudgetBars('rpt-bars-night', budget.night || []);
   renderHourlyBudgetStack(budget);
+}
+
+const SOUND_EVENT_RULE_NAMES = {
+  tire_hiss: 'tire noise (wind/fan-like hiss)',
+  wet_road_water: 'wet road (water sounds)',
+  wet_road_rain: 'wet road (rain with traffic)',
+};
+
+function soundEventListHtml(title, rows, valueFn) {
+  if (!rows || !rows.length) return '';
+  const items = rows.map((r) => {
+    const href = disturbanceInspectHref(r);
+    const inspect = href ? ` · <a href="${href}" target="_blank" rel="noopener">Inspect</a>` : '';
+    return `<li>
+      <span class="ev-label">${escapeHtml(r.label || '')}</span>
+      <span class="ev-level">${valueFn(r)}</span>
+      <span class="ev-meta">${escapeHtml(r.category || '')} · ${escapeHtml(r.start_local || '')}${inspect}</span>
+    </li>`;
+  }).join('');
+  return `<div class="events-list"><h4>${title}</h4><ol>${items}</ol></div>`;
+}
+
+function renderSoundEvents(summary) {
+  const host = document.getElementById('rpt-zone-c-events');
+  if (!host) return;
+  if (!summary || !summary.total) {
+    host.innerHTML = '';
+    return;
+  }
+  const fmtHour = (h) => `${String(h).padStart(2, '0')}:00`;
+  const rows = (summary.categories || []).map((c, i) => {
+    const ink = budgetLegendInk(c.category, i);
+    const p = c.periods || {};
+    const busy = c.busiest_hour
+      ? `${fmtHour(c.busiest_hour.hour)}–${fmtHour((c.busiest_hour.hour + 1) % 24)} (~${c.busiest_hour.events_per_hour}/h)`
+      : '—';
+    return `<tr>
+      <td class="cat"><span class="leg-icon">${budgetCategoryIcon(c.category, ink)}</span>${escapeHtml(c.category)}</td>
+      <td>${c.events}</td>
+      <td>${p.day || 0} / ${p.evening || 0} / ${p.night || 0}</td>
+      <td>${busy}</td>
+      <td>${fmtHumanDuration(c.seconds)}</td>
+    </tr>`;
+  }).join('');
+  const hiddenNote = summary.unidentified
+    ? ` ${summary.unidentified} event${summary.unidentified === 1 ? '' : 's'} without a usable label ${summary.unidentified === 1 ? 'is' : 'are'} counted but not listed.`
+    : '';
+  const ruleBits = Object.entries(summary.rules || {})
+    .map(([name, n]) => `${n} as ${SOUND_EVENT_RULE_NAMES[name] || name}`);
+  const rules = ruleBits.length
+    ? `<div class="events-rules">Relabelled by special rules: ${escapeHtml(ruleBits.join(', '))}.</div>`
+    : '';
+  const lists = soundEventListHtml('Longest events', summary.longest,
+    (r) => fmtHumanDuration(r.duration_s)) +
+    soundEventListHtml('Loudest events', summary.loudest, (r) => fmtReportDb(r.max_db));
+  host.innerHTML = `<div class="events-panel">
+    <div class="k">Sound events · ${summary.total} detected</div>
+    <p class="events-intro">An event is a continuous stretch above the activity threshold, named by the
+      label most of its seconds agreed on.${hiddenNote}</p>
+    <table class="events-table">
+      <thead><tr><th>Category</th><th>Events</th><th>Day / evening / night</th><th>Busiest hour</th><th>Total time</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="events-lists">${lists}</div>
+    ${rules}
+  </div>`;
 }
 
 function reportHourTickLabel(rows, value, index, ticks, { forceHoursOnly = false } = {}) {
@@ -6686,6 +7048,13 @@ function renderHourlyBudgetStack(budget) {
             },
             label(ctx) {
               return ` ${ctx.dataset.label}: ${Number(ctx.parsed.y).toFixed(1)}%`;
+            },
+            footer(items) {
+              const i = items && items[0] ? items[0].dataIndex : -1;
+              const rows = (reportBudgetHourlyChart && reportBudgetHourlyChart.$reportRows) || [];
+              const row = rows[i];
+              const hidden = row && Number(row.unidentified_pct);
+              return hidden > 0 ? `Unidentified (not shown): ${hidden.toFixed(1)}%` : '';
             },
           },
         },
@@ -7166,6 +7535,7 @@ function applyReportPayload(payload) {
   setReportBudgetView(reportBudgetView || 'total');
   renderReportBriefing(a.briefing || c.takeaway || '');
   renderLivedExperience(a.lived_experience);
+  renderSoundEvents(c.sound_events);
   renderZoneCDisturbances(a.top_disturbances);
 }
 
@@ -8517,6 +8887,9 @@ if (document.getElementById('panel-settings-ml')?.classList.contains('active')) 
   if (typeof loadPrompts === 'function') loadPrompts();
   if (typeof loadTriggersPanel === 'function') loadTriggersPanel();
   if (typeof loadDasmSettings === 'function') loadDasmSettings();
+}
+if (document.getElementById('panel-settings-labels')?.classList.contains('active')) {
+  loadLabelsPage();
 }
 
 applyViewerLocks();

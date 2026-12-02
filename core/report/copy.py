@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-RELATIVE_SILENCE = "Relative silence"
+QUIET_BACKGROUND = "Quiet background"
+UNIDENTIFIED = "Unclassified / Ambient"
 
 
 def _fmt_db(value: float | None, *, digits: int = 0) -> str | None:
@@ -66,7 +67,7 @@ def _top_active_macros(
     active = [
         (str(r.get("category") or ""), float(r.get("pct") or 0.0))
         for r in rows
-        if r.get("category") and r.get("category") != RELATIVE_SILENCE
+        if r.get("category") and r.get("category") not in (QUIET_BACKGROUND, UNIDENTIFIED)
     ]
     active = [(name, pct) for name, pct in active if pct > 0]
     active.sort(key=lambda item: item[1], reverse=True)
@@ -75,7 +76,7 @@ def _top_active_macros(
 
 def _silence_pct(time_budget: dict[str, Any]) -> float | None:
     for row in time_budget.get("total") or []:
-        if row.get("category") == RELATIVE_SILENCE:
+        if row.get("category") == QUIET_BACKGROUND:
             try:
                 return float(row.get("pct"))
             except (TypeError, ValueError):
@@ -203,18 +204,18 @@ def build_takeaway(
         if len(macros) > 1 and macros[1][1] >= 8.0:
             second_name, second_pct = macros[1]
             rhythm_bits.append(
-                f"Among classified moments, {lead_name} accounts for about "
-                f"{lead_pct:.0f}% of the time budget, with {second_name} next "
+                f"{lead_name} accounts for about {lead_pct:.0f}% of all recorded "
+                f"time, with {second_name} next "
                 f"({second_pct:.0f}%)"
             )
         else:
             rhythm_bits.append(
-                f"Among classified moments, {lead_name} dominates "
-                f"(about {lead_pct:.0f}% of the time budget)"
+                f"{lead_name} is the main identified source "
+                f"(about {lead_pct:.0f}% of all recorded time)"
             )
     if silence is not None and silence >= 20.0:
         rhythm_bits.append(
-            f"Relative silence still covers roughly {silence:.0f}% of the selection"
+            f"Quiet background covers roughly {silence:.0f}% of the selection"
         )
     if rhythm_bits:
         if len(rhythm_bits) == 1:

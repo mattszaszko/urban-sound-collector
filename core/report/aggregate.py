@@ -26,6 +26,7 @@ from core.report.segment import (
     AcousticEvent,
     energetic_leq,
     prepare_chunks,
+    relabel_rules,
     segment_acoustic_events,
 )
 from core.report.timeutil import (
@@ -36,7 +37,10 @@ from core.report.timeutil import (
 )
 from core.report.votes import MACRO_UNCLASSIFIED, load_display_theme_map, load_label_map
 
-RELATIVE_SILENCE = "Relative silence"
+QUIET_BACKGROUND = "Quiet background"
+# Kept for older imports; the category was renamed.
+RELATIVE_SILENCE = QUIET_BACKGROUND
+UNIDENTIFIED_LABEL = "Unidentified sound"
 DEFAULT_ACTIVE_DBA_THRESHOLD = 45.0
 DEFAULT_L90_OFFSET_DB = 5.0
 # Chronological hour charts: drop buckets with less than half an hour of chunks
@@ -88,6 +92,99 @@ def _header_date_span(start: str, end: str) -> str:
         return f"{a.strftime('%b %d, %Y')} – {b.strftime('%b %d, %Y')}"
     except ValueError:
         return f"{start} – {end}"
+
+
+SOUND_EVENT_LIST_LIMIT = 5
+
+
+def _event_row(ev: AcousticEvent) -> dict[str, Any]:
+    return {
+        "label": ev.resolved_label,
+        "category": ev.macro,
+        "start_local": ev.start_local,
+        "peak_local": ev.peak_local,
+        "at_utc": ev.peak_utc,
+        "source_file": ev.source_file,
+        "duration_s": ev.duration_s,
+        "max_db": ev.max_lafmax if ev.max_lafmax is not None else ev.max_dba,
+        "leq_db": ev.leq_db,
+        "rule": ev.applied_rule,
+    }
+
+
+def build_sound_events(
+    events: list[AcousticEvent],
+    chunks: list[AcousticChunk],
+) -> dict[str, Any]:
+    """Event-level summary for the report: counts per category, busiest hour, lists.
+
+    Events without a usable label are counted but not listed (hidden category).
+    """
+    visible = [e for e in events if e.macro != MACRO_UNCLASSIFIED]
+    hidden = len(events) - len(visible)
+
+    # Clock hours actually recorded, so "per hour" rates aren't diluted by gaps.
+    covered_days_by_hour: dict[int, set] = {}
+    for c in chunks:
+        covered_days_by_hour.setdefault(c.dt_local.hour, set()).add(c.dt_local.date())
+
+    def _start_hour(ev: AcousticEvent) -> int | None:
+        if 0 <= ev.start_index < len(chunks):
+            return chunks[ev.start_index].dt_local.hour
+        return None
+
+    by_cat: dict[str, dict[str, Any]] = {}
+    for ev in visible:
+        row = by_cat.setdefault(
+            ev.macro,
+            {
+                "category": ev.macro,
+                "events": 0,
+                "seconds": 0.0,
+                "periods": {PERIOD_DAY: 0, PERIOD_EVENING: 0, PERIOD_NIGHT: 0},
+                "_hours": Counter(),
+            },
+        )
+        row["events"] += 1
+        row["seconds"] += float(ev.duration_s)
+        hour = _start_hour(ev)
+        if hour is not None:
+            row["periods"][period_for_hour(hour)] += 1
+            row["_hours"][hour] += 1
+
+    categories: list[dict[str, Any]] = []
+    for row in sorted(by_cat.values(), key=lambda r: (-r["events"], r["category"])):
+        hours: Counter = row.pop("_hours")
+        busiest = None
+        best_rate = -1.0
+        for hour, n in hours.items():
+            days = len(covered_days_by_hour.get(hour) or ()) or 1
+            rate = n / days
+            if rate > best_rate:
+                best_rate, busiest = rate, hour
+        row["seconds"] = round(row["seconds"], 1)
+        row["busiest_hour"] = (
+            {"hour": busiest, "events_per_hour": round(best_rate, 1)}
+            if busiest is not None
+            else None
+        )
+        categories.append(row)
+
+    longest = sorted(visible, key=lambda e: (-e.duration_s, -(e.max_dba or 0.0)))
+    loudest = sorted(
+        visible,
+        key=lambda e: -(e.max_lafmax if e.max_lafmax is not None else e.max_dba),
+    )
+    rules = Counter(e.applied_rule for e in visible if e.applied_rule)
+    return {
+        "total": len(events),
+        "shown": len(visible),
+        "unidentified": hidden,
+        "categories": categories,
+        "longest": [_event_row(e) for e in longest[:SOUND_EVENT_LIST_LIMIT]],
+        "loudest": [_event_row(e) for e in loudest[:SOUND_EVENT_LIST_LIMIT]],
+        "rules": dict(rules),
+    }
 
 
 def sound_diet_from_events(events: list[AcousticEvent]) -> list[dict[str, Any]]:
@@ -204,9 +301,9 @@ def chunk_time_budget_category(
     label_map: dict[str, Any] | None = None,
     theme_by_label: dict[str, str] | None = None,
 ) -> str:
-    """Map one chunk to a time-budget category (silence or macro)."""
+    """Per-chunk fallback category (used when no event assignment is given)."""
     if chunk.gated:
-        return RELATIVE_SILENCE
+        return QUIET_BACKGROUND
     if chunk.vote_label:
         return label_to_macro(
             chunk.vote_label,
@@ -214,6 +311,46 @@ def chunk_time_budget_category(
             theme_by_label=theme_by_label,
         )
     return MACRO_UNCLASSIFIED
+
+
+def assign_chunk_categories(
+    chunks: list[AcousticChunk],
+    events: list[AcousticEvent],
+    *,
+    threshold_db: float,
+    label_map: dict[str, Any] | None = None,
+    theme_by_label: dict[str, str] | None = None,
+) -> list[tuple[str, str | None]]:
+    """``(category, label)`` per chunk, driven by acoustic events.
+
+    - Inside an event: the event's voted (and rule-adjusted) label and category,
+      so every second of a passing truck counts as that truck.
+    - Below the event threshold (or gated) outside events: Quiet background.
+    - Above the threshold but too short to form an event: the chunk's own label.
+    Chunks with no usable label end up as ``MACRO_UNCLASSIFIED`` (hidden in charts).
+    """
+    cfg = label_map or load_label_map()
+    themes = theme_by_label if theme_by_label is not None else load_display_theme_map()
+    out: list[tuple[str, str | None]] = []
+    for chunk in chunks:
+        if chunk.dba < threshold_db or chunk.gated:
+            out.append((QUIET_BACKGROUND, None))
+        elif chunk.vote_label:
+            out.append(
+                (
+                    label_to_macro(chunk.vote_label, label_map=cfg, theme_by_label=themes),
+                    str(chunk.vote_label),
+                )
+            )
+        else:
+            out.append((MACRO_UNCLASSIFIED, None))
+    for ev in events:
+        if ev.start_index < 0 or ev.end_index < ev.start_index:
+            continue
+        label = None if ev.macro == MACRO_UNCLASSIFIED else ev.resolved_label
+        for i in range(ev.start_index, min(ev.end_index, len(out) - 1) + 1):
+            out[i] = (ev.macro, label)
+    return out
 
 
 def _chunk_peak_level(chunk: AcousticChunk) -> float:
@@ -261,6 +398,7 @@ def top_peak_disturbances(
     limit: int = 3,
     min_separation_s: float = 60.0,
     snippet_half_window_s: float = SNIPPET_HALF_WINDOW_S,
+    assignments: list[tuple[str, str | None]] | None = None,
 ) -> list[dict[str, Any]]:
     """Loudest moments spaced apart, with category + source for Inspect links."""
     cfg = label_map or load_label_map()
@@ -283,17 +421,18 @@ def top_peak_disturbances(
     for rows in by_file.values():
         rows.sort(key=lambda c: c.dt_utc)
 
+    index_of = {id(c): i for i, c in enumerate(chunks)} if assignments else {}
     out: list[dict[str, Any]] = []
     for chunk in picked:
-        category = chunk_time_budget_category(
-            chunk, label_map=cfg, theme_by_label=themes
-        )
-        if chunk.gated:
-            label = RELATIVE_SILENCE
-        elif chunk.vote_label:
-            label = str(chunk.vote_label)
+        if assignments:
+            category, label = assignments[index_of[id(chunk)]]
         else:
-            label = MACRO_UNCLASSIFIED
+            category = chunk_time_budget_category(
+                chunk, label_map=cfg, theme_by_label=themes
+            )
+            label = str(chunk.vote_label) if chunk.vote_label else None
+        if category == MACRO_UNCLASSIFIED:
+            category, label = UNIDENTIFIED_LABEL, None
         peak_db = _chunk_peak_level(chunk)
         siblings = by_file.get(chunk.source_file or "", [chunk])
         out.append(
@@ -316,24 +455,30 @@ def top_peak_disturbances(
 
 
 def _category_order(label_map: dict[str, Any], present: set[str]) -> list[str]:
-    """Order macros for charts: largest-typical macros first (stack bottom), silence last (stack top)."""
-    preferred = [
-        str(m) for m in (label_map.get("macros") or []) if str(m) != RELATIVE_SILENCE
-    ]
-    if MACRO_UNCLASSIFIED not in preferred:
-        preferred.append(MACRO_UNCLASSIFIED)
+    """Visible categories: configured macros first (stack bottom), quiet background last.
+
+    The unidentified catch-all is never listed; its time stays in the totals.
+    """
+    hidden = {QUIET_BACKGROUND, MACRO_UNCLASSIFIED}
+    preferred = [str(m) for m in (label_map.get("macros") or []) if str(m) not in hidden]
     ordered = [c for c in preferred if c in present]
-    extras = sorted(
-        c for c in present if c not in ordered and c != RELATIVE_SILENCE
-    )
-    # Chart.js stacks the first dataset at the bottom; silence is least important → top.
+    extras = sorted(c for c in present if c not in ordered and c not in hidden)
+    # Chart.js stacks the first dataset at the bottom; quiet background goes on top.
     out = ordered + extras
-    if RELATIVE_SILENCE in present:
-        out.append(RELATIVE_SILENCE)
+    if QUIET_BACKGROUND in present:
+        out.append(QUIET_BACKGROUND)
     return out
 
 
+def _unidentified_pct(seconds: Counter[str]) -> float:
+    total = float(sum(seconds.values()))
+    if total <= 0:
+        return 0.0
+    return round(100.0 * float(seconds.get(MACRO_UNCLASSIFIED, 0.0)) / total, 1)
+
+
 def _budget_rows(seconds: Counter[str], *, label_map: dict[str, Any]) -> list[dict[str, Any]]:
+    """Shares of *all* recorded time; hidden unidentified time is not renormalized away."""
     total = float(sum(seconds.values()))
     rows: list[dict[str, Any]] = []
     for cat in _category_order(label_map, set(seconds.keys())):
@@ -427,8 +572,13 @@ def build_time_budget(
     *,
     label_map: dict[str, Any] | None = None,
     theme_by_label: dict[str, str] | None = None,
+    assignments: list[tuple[str, str | None]] | None = None,
 ) -> dict[str, Any]:
-    """Whole-selection time budget including Relative silence (gated chunks)."""
+    """Whole-selection time budget including Quiet background.
+
+    Percentages are of all recorded time; the unidentified share is reported
+    separately (``unidentified``) instead of being drawn.
+    """
     cfg = label_map or load_label_map()
     themes = theme_by_label if theme_by_label is not None else load_display_theme_map()
     chunk_dur = float(YAMNET_CHUNK_DURATION_SECONDS)
@@ -443,10 +593,13 @@ def build_time_budget(
     def _hour_floor(dt: datetime) -> datetime:
         return dt.replace(minute=0, second=0, microsecond=0)
 
-    for chunk in chunks:
-        cat = chunk_time_budget_category(
-            chunk, label_map=cfg, theme_by_label=themes
-        )
+    for i, chunk in enumerate(chunks):
+        if assignments is not None:
+            cat = assignments[i][0]
+        else:
+            cat = chunk_time_budget_category(
+                chunk, label_map=cfg, theme_by_label=themes
+            )
         total_s[cat] += chunk_dur
         by_period[period_for_hour(chunk.dt_local.hour)][cat] += chunk_dur
         key = _hour_floor(chunk.dt_local)
@@ -479,6 +632,7 @@ def build_time_budget(
                 "period": period_for_hour(hour),
                 "seconds_total": round(hour_total, 1),
                 "shares": rows,
+                "unidentified_pct": _unidentified_pct(counter),
             }
         )
 
@@ -501,6 +655,12 @@ def build_time_budget(
         "seconds_day": round(float(sum(day_s.values())), 1),
         "seconds_evening": round(float(sum(evening_s.values())), 1),
         "seconds_night": round(float(sum(night_s.values())), 1),
+        "unidentified": {
+            "total": _unidentified_pct(total_s),
+            "day": _unidentified_pct(day_s),
+            "evening": _unidentified_pct(evening_s),
+            "night": _unidentified_pct(night_s),
+        },
     }
 
 def build_hourly_profile(chunks: list[AcousticChunk]) -> list[dict[str, Any]]:
@@ -660,6 +820,18 @@ def build_dashboard_report(
     acoustic_events = segment_acoustic_events(
         all_chunks, label_map=label_map, theme_by_label=themes
     )
+    threshold_db = float(
+        (label_map.get("segmentation") or {}).get(
+            "active_dba_threshold", DEFAULT_ACTIVE_DBA_THRESHOLD
+        )
+    )
+    assignments = assign_chunk_categories(
+        all_chunks,
+        acoustic_events,
+        threshold_db=threshold_db,
+        label_map=label_map,
+        theme_by_label=themes,
+    )
 
     # Zone A
     dbas = [c.dba for c in all_chunks]
@@ -680,6 +852,7 @@ def build_dashboard_report(
         label_map=label_map,
         theme_by_label=themes,
         limit=3,
+        assignments=assignments,
     )
     peak_row = top_disturbances[0] if top_disturbances else None
     peak_laf = peak_row["lafmax_db"] if peak_row else None
@@ -749,7 +922,10 @@ def build_dashboard_report(
 
     diet = sound_diet_from_events(acoustic_events)
     time_budget = build_time_budget(
-        all_chunks, label_map=label_map, theme_by_label=themes
+        all_chunks,
+        label_map=label_map,
+        theme_by_label=themes,
+        assignments=assignments,
     )
     top_events = sorted(
         acoustic_events,
@@ -772,6 +948,7 @@ def build_dashboard_report(
             }
             for e in top_events
         ],
+        "sound_events": build_sound_events(acoustic_events, all_chunks),
         "takeaway": "",
     }
     briefing = build_takeaway(zone_a=zone_a, zone_b=zone_b, zone_c=zone_c)
@@ -784,7 +961,10 @@ def build_dashboard_report(
         "timezone_warning": tz_warning,
         "segmentation": dict(label_map.get("segmentation") or {}),
         "report_options": seg_meta,
-        "tire_hiss": dict(label_map.get("tire_hiss") or {}),
+        "relabel_rules": [
+            {"name": r.get("name"), "target_label": r.get("target_label")}
+            for r in relabel_rules(label_map)
+        ],
         "acoustic_event_count": len(acoustic_events),
         "display_db_offset": float(display_db_offset or 0.0),
     }

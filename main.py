@@ -43,6 +43,7 @@ from core.clap_trigger import (
     load_trigger_config,
 )
 from core.dasm_capture import FixedDasmCapture
+from core.label_summary import LabelSummary
 from core.events import build_noise_event, new_recording_id, utc_now_iso
 from core.host_identity import default_device_id
 from core.loudness import DEFAULT_CALIB_OFFSET, LoudnessEngine
@@ -362,12 +363,33 @@ def setup_logging(log_path: Path) -> None:
 
 
 class JsonlWriter:
-    """Append JSONL with flush + fsync after each line."""
+    """Append JSONL with flush + fsync after each line.
+
+    Also keeps a running label summary (``<name>.labels.json``) for the web UI's
+    label settings page, refreshed every ``SUMMARY_EVERY`` events and on close.
+    """
+
+    SUMMARY_EVERY = 300
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.handle: TextIO = self.path.open("a", encoding="utf-8")
+        self.labels = LabelSummary()
+        self._since_summary = 0
+
+    def observe(self, event: dict) -> None:
+        self.labels.add_event(event)
+        self._since_summary += 1
+        if self._since_summary >= self.SUMMARY_EVERY:
+            self._write_summary(self.handle.tell())
+
+    def _write_summary(self, source_size: int | None = None) -> None:
+        self._since_summary = 0
+        try:
+            self.labels.write(self.path, source_size=source_size)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("Label summary write failed: %s", exc)
 
     def write_line(self, line: str) -> None:
         self.handle.write(line + "\n")
@@ -381,6 +403,7 @@ class JsonlWriter:
         except OSError:
             pass
         self.handle.close()
+        self._write_summary()
 
 
 def emit_event(
@@ -399,6 +422,7 @@ def emit_event(
         print(line, flush=True)
     if writer is not None:
         writer.write_line(line)
+        writer.observe(event)
 
 
 def stream_live(

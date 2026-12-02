@@ -311,7 +311,7 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(timeline_row["gated_pct"], 50.0)
         self.assertEqual(timeline_row["l90_db"], hour13["l90_db"])
 
-    def test_time_budget_includes_relative_silence(self) -> None:
+    def test_time_budget_includes_quiet_background(self) -> None:
         base = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
         events = [
             {
@@ -333,10 +333,10 @@ class AggregateTests(unittest.TestCase):
         )
         budget = report["zone_c"]["time_budget"]
         by_cat = {r["category"]: r for r in budget["total"]}
-        self.assertIn("Relative silence", by_cat)
-        self.assertAlmostEqual(by_cat["Relative silence"]["pct"], 50.0, places=0)
+        self.assertIn("Quiet background", by_cat)
+        self.assertAlmostEqual(by_cat["Quiet background"]["pct"], 50.0, places=0)
         # Silence last so stacked bars put it on top; Traffic (first macro) at bottom.
-        self.assertEqual(budget["categories"][-1], "Relative silence")
+        self.assertEqual(budget["categories"][-1], "Quiet background")
         self.assertEqual(budget["categories"][0], "Traffic & Transit")
         self.assertTrue(budget["day"] or budget["night"])
         # Sparse selection: By-hour series drops under-covered hours; pies still work.
@@ -425,6 +425,51 @@ class PeriodSplitTests(unittest.TestCase):
         self.assertEqual(periods[22], "evening")
         self.assertEqual(periods[23], "night")
         self.assertEqual(periods[2], "night")
+
+
+class EventCategoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        clear_label_map_cache()
+
+    def _report(self, events: list[dict]) -> dict:
+        return build_dashboard_report([("ev.jsonl", events)], timezone_name="Europe/Amsterdam")
+
+    def test_event_label_covers_all_its_seconds(self) -> None:
+        base = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
+        labels = ["Vehicle", "Speech", "Vehicle", "Vehicle", "Bird"]
+        events = [_evt(i, dba=60.0, label=lab, base=base) for i, lab in enumerate(labels)]
+        events += [_evt(5 + i, dba=40.0, label="Speech", base=base) for i in range(5)]
+        report = self._report(events)
+        rows = {r["category"]: r["pct"] for r in report["zone_c"]["time_budget"]["total"]}
+        # 5 loud seconds = one Vehicle event; 5 quiet seconds = Quiet background.
+        self.assertEqual(rows, {"Traffic & Transit": 50.0, "Quiet background": 50.0})
+        ev = report["zone_c"]["sound_events"]
+        self.assertEqual(ev["total"], 1)
+        self.assertEqual(ev["categories"][0]["category"], "Traffic & Transit")
+        self.assertEqual(ev["longest"][0]["label"], "Vehicle")
+        self.assertEqual(report["zone_a"]["top_disturbances"][0]["label"], "Vehicle")
+
+    def test_unidentified_hidden_without_renormalizing(self) -> None:
+        base = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
+        loud_known = [_evt(i, dba=60.0, label="Vehicle", base=base) for i in range(4)]
+        # Separate event (after a time gap) whose readings are all below confidence.
+        loud_unknown = [
+            _evt(600 + i, dba=60.0, label="Vehicle", conf=0.05, base=base) for i in range(4)
+        ]
+        report = self._report(loud_known + loud_unknown)
+        budget = report["zone_c"]["time_budget"]
+        rows = {r["category"]: r["pct"] for r in budget["total"]}
+        self.assertEqual(rows, {"Traffic & Transit": 50.0})
+        self.assertNotIn("Unclassified / Ambient", budget["categories"])
+        self.assertEqual(budget["unidentified"]["total"], 50.0)
+        ev = report["zone_c"]["sound_events"]
+        self.assertEqual((ev["total"], ev["shown"], ev["unidentified"]), (2, 1, 1))
+
+    def test_unidentified_peak_named_in_top3(self) -> None:
+        base = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
+        events = [_evt(i, dba=80.0, label="Vehicle", conf=0.05, base=base) for i in range(3)]
+        report = self._report(events)
+        self.assertEqual(report["zone_a"]["top_disturbances"][0]["category"], "Unidentified sound")
 
 if __name__ == "__main__":
     unittest.main()

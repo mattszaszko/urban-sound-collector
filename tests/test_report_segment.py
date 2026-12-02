@@ -129,5 +129,74 @@ class VoteEligibilityTests(unittest.TestCase):
         )
 
 
+
+class RelabelRuleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        clear_label_map_cache()
+        self.zone = ZoneInfo("Europe/Amsterdam")
+
+    def _segs(self, labels: list[str], dba: float = 60.0):
+        events = [_chunk(i, dba=dba, label=lab) for i, lab in enumerate(labels)]
+        return segment_acoustic_events(prepare_chunks(events, zone=self.zone))
+
+    def test_tire_hiss_needs_loud_event(self) -> None:
+        segs = self._segs(["Wind", "Wind", "Wind"], dba=50.0)
+        self.assertEqual(segs[0].resolved_label, "Wind")
+        self.assertIsNone(segs[0].applied_rule)
+
+    def test_water_labels_become_wet_road(self) -> None:
+        segs = self._segs(["Waves, surf", "Ocean", "Waves, surf", "Car"])
+        self.assertEqual(segs[0].resolved_label, "Vehicle / Wet road")
+        self.assertEqual(segs[0].macro, "Traffic & Transit")
+        self.assertEqual(segs[0].applied_rule, "wet_road_water")
+
+    def test_rain_with_vehicle_votes_becomes_wet_road(self) -> None:
+        segs = self._segs(["Rain", "Rain", "Rain", "Car", "Vehicle"])
+        self.assertEqual(segs[0].resolved_label, "Vehicle / Wet road")
+        self.assertEqual(segs[0].applied_rule, "wet_road_rain")
+
+    def test_rain_without_traffic_stays_rain(self) -> None:
+        labels = ["Rain"] * 12 + ["Car"]  # 1 of 13 votes is a vehicle (< 20%)
+        segs = self._segs(labels)
+        self.assertEqual(segs[0].resolved_label, "Rain")
+        self.assertEqual(segs[0].macro, "Environmental & Weather")
+
+    def test_legacy_tire_hiss_config(self) -> None:
+        from core.report.segment import relabel_rules
+
+        rules = relabel_rules(
+            {"tire_hiss": {"source_labels": ["Wind"], "target_label": "T", "confused_min_event_max_dba": 50}}
+        )
+        self.assertEqual(rules[0]["name"], "tire_hiss")
+        self.assertEqual(rules[0]["min_event_max_dba"], 50.0)
+
+
+class EventBoundaryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        clear_label_map_cache()
+        self.zone = ZoneInfo("Europe/Amsterdam")
+
+    def test_time_gap_splits_events(self) -> None:
+        events = [_chunk(i, dba=60.0) for i in range(3)] + [
+            _chunk(600 + i, dba=60.0) for i in range(3)
+        ]
+        segs = segment_acoustic_events(prepare_chunks(events, zone=self.zone))
+        self.assertEqual(len(segs), 2)
+        self.assertEqual((segs[1].start_index, segs[1].end_index), (3, 5))
+
+    def test_trailing_quiet_trimmed_and_indices(self) -> None:
+        events = [
+            _chunk(0, dba=40.0),
+            _chunk(1, dba=60.0),
+            _chunk(2, dba=61.0),
+            _chunk(3, dba=40.0),
+            _chunk(4, dba=40.0),
+            _chunk(5, dba=40.0),
+        ]
+        segs = segment_acoustic_events(prepare_chunks(events, zone=self.zone))
+        self.assertEqual(len(segs), 1)
+        self.assertEqual((segs[0].start_index, segs[0].end_index), (1, 2))
+        self.assertEqual(segs[0].chunk_count, 2)
+
 if __name__ == "__main__":
     unittest.main()

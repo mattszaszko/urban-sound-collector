@@ -40,7 +40,7 @@ class BuildTakeawayTests(unittest.TestCase):
                 "total": [
                     {"category": "Traffic & Transit", "pct": 42.0},
                     {"category": "Unclassified / Ambient", "pct": 12.0},
-                    {"category": "Relative silence", "pct": 35.0},
+                    {"category": "Quiet background", "pct": 35.0},
                 ]
             }
         }
