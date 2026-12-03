@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from web.app import _iter_jsonl_events_for_report, _slim_event_for_report
+from web.recordings import _iter_jsonl_events_for_report, _slim_event_for_report
 
 
 class SlimReportEventTests(unittest.TestCase):

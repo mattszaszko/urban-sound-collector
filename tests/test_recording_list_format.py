@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from web.app import _format_bytes, _format_duration, _jsonl_list_stats
+from web.recordings import _format_bytes, _format_duration, _jsonl_list_stats
 
 
 class FormatDurationTests(unittest.TestCase):

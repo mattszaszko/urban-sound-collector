@@ -6,7 +6,8 @@ from typing import Any
 
 from core.recording_overview import percentile_nearest
 from core.report.periods import NIGHT_HOURS
-from core.report.segment import AcousticChunk, energetic_leq
+from core.report.segment import AcousticChunk
+from core.report.stats import LevelHist
 
 NIGHT_CAP = 40.0
 DAY_CAP = 35.0
@@ -75,17 +76,33 @@ def build_comfort_rating(chunks: list[AcousticChunk]) -> dict[str, Any] | None:
     """Compute A–E comfort rating for the selected chunks, or None if empty."""
     if not chunks:
         return None
+    night = LevelHist()
+    daytime = LevelHist()
+    ungated = 0
+    for c in chunks:
+        (night if c.dt_local.hour in NIGHT_HOURS else daytime).add(c.dba)
+        if not c.gated:
+            ungated += 1
+    return comfort_from_stats(night=night, daytime=daytime, ungated=ungated, total=len(chunks))
 
-    night_chunks = [c for c in chunks if c.dt_local.hour in NIGHT_HOURS]
-    day_chunks = [c for c in chunks if c.dt_local.hour not in NIGHT_HOURS]
-    has_night = bool(night_chunks)
-    has_day = bool(day_chunks)
 
-    l_night_db = energetic_leq([c.dba for c in night_chunks]) if has_night else None
-    l50_day_db = _l50([c.dba for c in day_chunks]) if has_day else None
+def comfort_from_stats(
+    *,
+    night: LevelHist,
+    daytime: LevelHist,
+    ungated: int,
+    total: int,
+) -> dict[str, Any] | None:
+    """A–E comfort rating from running totals (night = 23–07, daytime = the rest)."""
+    if total <= 0:
+        return None
+    has_night = night.n > 0
+    has_day = daytime.n > 0
 
-    ungated = sum(1 for c in chunks if not c.gated)
-    noisy_pct = round(100.0 * ungated / len(chunks), 1)
+    l_night_db = night.leq() if has_night else None
+    l50_day_db = daytime.ln()["l50_db"] if has_day else None
+
+    noisy_pct = round(100.0 * ungated / total, 1)
 
     raw_night = night_penalty(l_night_db)
     raw_day = day_penalty(l50_day_db)

@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from web.app import _parse_event_time, _slim_series_point, _tail_jsonl_events
+from web.collector import _parse_event_time, _slim_series_point, _tail_jsonl_events
 
 
 class StatusSeriesHelperTests(unittest.TestCase):

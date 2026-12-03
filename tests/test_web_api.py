@@ -63,16 +63,19 @@ class WebApiTests(unittest.TestCase):
         )
         self._env.start()
         import web.app as webapp
+        from core.overview_cache import OverviewStore
+        from web import auth, config, recordings
 
         self.webapp = webapp
+        self.recordings = recordings
         self._patches = [
-            mock.patch.object(webapp, "RECORDINGS_DIR", self.rec_dir),
-            mock.patch.object(webapp, "VIEWER_PASSWORD", VIEWER_PW),
-            mock.patch.object(webapp, "OVERVIEW_STORE", webapp.OverviewStore()),
+            mock.patch.object(config, "RECORDINGS_DIR", self.rec_dir),
+            mock.patch.object(config, "VIEWER_PASSWORD", VIEWER_PW),
+            mock.patch.object(recordings, "OVERVIEW_STORE", OverviewStore()),
         ]
         for p in self._patches:
             p.start()
-        webapp.LOGIN_THROTTLE.reset("testclient")
+        auth.LOGIN_THROTTLE.reset("testclient")
         from core.report.votes import clear_label_map_cache
 
         clear_label_map_cache()
@@ -150,11 +153,11 @@ class WebApiTests(unittest.TestCase):
 
     def test_large_overview_builds_in_background(self) -> None:
         c = self._client("viewer")
-        with mock.patch.object(self.webapp, "OVERVIEW_BACKGROUND_BYTES", 10):
+        with mock.patch.object(self.recordings, "OVERVIEW_BACKGROUND_BYTES", 10):
             first = c.get(f"/api/recordings/{self.name}/overview").json()
             self.assertTrue(first.get("building"), first)
             for _ in range(100):
-                if not self.webapp._overview_jobs:
+                if not self.recordings._overview_jobs:
                     break
                 time.sleep(0.05)
         ready = c.get(f"/api/recordings/{self.name}/overview").json()
@@ -165,11 +168,34 @@ class WebApiTests(unittest.TestCase):
         r = c.get("/api/recordings/..%2F..%2Fetc%2Fpasswd.jsonl/overview")
         self.assertIn(r.status_code, (400, 404))
 
+    # ── pages and static assets ──────────────────────────────────────
+    def test_pages_render_and_assets_load(self) -> None:
+        import re
+
+        c = self._client("admin")
+        pages = [
+            "/record", "/data", "/settings/system", "/settings/recording", "/settings/ml",
+            "/settings/data", "/settings/labels", f"/analyze/{self.name}",
+            f"/report?recordings={self.name}",
+        ]
+        assets: set[str] = set()
+        for page in pages:
+            r = c.get(page)
+            self.assertEqual(r.status_code, 200, page)
+            self.assertIn("window.NOISERISK_PAGE", r.text, page)
+            assets.update(re.findall(r'(?:src|href)="(/(?:static|assets)/[^"?]+)', r.text))
+        self.assertIn("/assets/app.js", assets)
+        self.assertTrue(any(a.endswith(".css") for a in assets))
+        for asset in sorted(assets):
+            self.assertEqual(c.get(asset).status_code, 200, asset)
+
     # ── delete ───────────────────────────────────────────────────────
     def test_admin_delete_removes_caches(self) -> None:
         c = self._client("admin")
         c.get(f"/api/recordings/{self.name}/overview")  # builds .overview.json
+        c.post("/api/recordings/report", json={"files": [self.name]})  # builds .report.json
         self.assertTrue((self.rec_dir / "rec.overview.json").exists())
+        self.assertTrue((self.rec_dir / "rec.report.json").exists())
         r = c.post("/api/recordings/delete", data={"filename": self.name}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertEqual(list(self.rec_dir.iterdir()), [])

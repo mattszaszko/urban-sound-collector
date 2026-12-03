@@ -4,21 +4,18 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Iterable
 
 from core.audio_constants import YAMNET_CHUNK_DURATION_SECONDS
 from core.recording_overview import percentile_nearest
-from core.report.comfort import build_comfort_rating
 from core.report.copy import build_takeaway
-from core.report.lived_experience import build_lived_experience
 from core.report.macros import label_to_macro
+from core.report.partial import ReportPartial
 from core.report.periods import (
-    DAYTIME_HOURS,
     NIGHT_HOURS,
     PERIOD_DAY,
     PERIOD_EVENING,
     PERIOD_NIGHT,
-    coverage_summary,
     period_for_hour,
 )
 from core.report.segment import (
@@ -30,14 +27,13 @@ from core.report.segment import (
     AcousticChunk,
     AcousticEvent,
     energetic_leq,
-    prepare_chunks,
+    iter_chunks,
     relabel_rules,
-    segment_acoustic_events,
 )
+from core.report.stats import LevelHist
 from core.report.timeutil import (
     DEFAULT_SITE_TIMEZONE,
     format_local,
-    format_local_date,
     resolve_zone,
 )
 from core.report.votes import MACRO_UNCLASSIFIED, load_display_theme_map, load_label_map
@@ -118,25 +114,21 @@ def _event_row(ev: AcousticEvent) -> dict[str, Any]:
 
 
 def build_sound_events(
-    events: list[AcousticEvent],
-    chunks: list[AcousticChunk],
+    events: list[Any],
+    covered_days_by_hour: dict[int, set],
 ) -> dict[str, Any]:
     """Event-level summary for the report: counts per category, busiest hour, lists.
 
-    Events without a usable label are counted but not listed (hidden category).
+    ``events`` are ``EventLite`` records (start hour/date included);
+    ``covered_days_by_hour`` maps each clock hour to the dates it was recorded,
+    so "per hour" rates aren't diluted by gaps. Events without a usable label
+    are counted but not listed (hidden category).
     """
     visible = [e for e in events if e.macro != MACRO_UNCLASSIFIED]
     hidden = len(events) - len(visible)
 
-    # Clock hours actually recorded, so "per hour" rates aren't diluted by gaps.
-    covered_days_by_hour: dict[int, set] = {}
-    for c in chunks:
-        covered_days_by_hour.setdefault(c.dt_local.hour, set()).add(c.dt_local.date())
-
-    def _start_hour(ev: AcousticEvent) -> int | None:
-        if 0 <= ev.start_index < len(chunks):
-            return chunks[ev.start_index].dt_local.hour
-        return None
+    def _start_hour(ev: Any) -> int | None:
+        return ev.start_hour
 
     by_cat: dict[str, dict[str, Any]] = {}
     for ev in visible:
@@ -240,6 +232,7 @@ def apply_report_segmentation_overrides(
     rolling_offset_db: float | None = None,
     split_dip_db: float | None = None,
     chunk_dbas: list[float] | None = None,
+    selection_l90_db: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
     Copy label_map with report-time segmentation overrides.
@@ -271,8 +264,10 @@ def apply_report_segmentation_overrides(
             if l90_offset_db is None
             else _as_float(l90_offset_db, DEFAULT_L90_OFFSET_DB)
         )
-        percentiles = _level_percentiles(list(chunk_dbas or []))
-        l90_used = percentiles["l90_db"]
+        if selection_l90_db is not None:
+            l90_used = round(float(selection_l90_db), 1)
+        else:
+            l90_used = _level_percentiles(list(chunk_dbas or []))["l90_db"]
         if l90_used is not None:
             resolved = float(l90_used) + float(offset_used)
         else:
@@ -788,8 +783,26 @@ def _bucket_loudness_stats(members: list[AcousticChunk]) -> dict[str, Any]:
     }
 
 
+def effective_threshold_mode(label_map: dict[str, Any], threshold_mode: str | None) -> str:
+    seg = label_map.get("segmentation") or {}
+    default_mode = str(seg.get("threshold_mode") or DEFAULT_THRESHOLD_MODE)
+    mode = str(threshold_mode or default_mode).strip().lower()
+    return mode if mode in {"rolling", "absolute", "l90_offset"} else default_mode
+
+
+def report_label_map(
+    *,
+    label_map_path: str | None = None,
+    min_confidence: float | None = None,
+) -> dict[str, Any]:
+    label_map = load_label_map(label_map_path)
+    if min_confidence is not None:
+        label_map = {**label_map, "min_confidence": float(min_confidence)}
+    return label_map
+
+
 def build_dashboard_report(
-    recording_events: list[tuple[str, list[dict]]],
+    recording_events: list[tuple[str, Iterable[dict]]],
     *,
     timezone_name: str | None = None,
     site_label: str | None = None,
@@ -803,44 +816,34 @@ def build_dashboard_report(
     rolling_offset_db: float | None = None,
     split_dip_db: float | None = None,
     display_db_offset: float = 0.0,
+    selection_l90_db: float | None = None,
 ) -> dict[str, Any]:
     """
     Build Zone A/B/C payload.
 
-    ``recording_events`` is a list of ``(filename, events)`` from selected JSONL files.
+    ``recording_events`` is a list of ``(filename, events)``; ``events`` may be a
+    list or a one-shot iterator (each recording is streamed once into a
+    ``ReportPartial``). Only the "selection L90 + offset" mode needs the levels
+    up front: pass ``selection_l90_db`` or the events are read twice.
     """
     zone, tz_name, tz_warning = resolve_zone(timezone_name or DEFAULT_SITE_TIMEZONE)
-    label_map = load_label_map(label_map_path)
-    if min_confidence is not None:
-        label_map = {**label_map, "min_confidence": float(min_confidence)}
+    label_map = report_label_map(label_map_path=label_map_path, min_confidence=min_confidence)
     themes = load_display_theme_map()
 
-    all_chunks: list[AcousticChunk] = []
-    recording_summaries: list[dict[str, Any]] = []
-    for name, events in recording_events:
-        prepared = prepare_chunks(
-            events,
-            zone=zone,
-            label_map=label_map,
-            theme_by_label=themes,
-            source_file=name,
-            display_db_offset=display_db_offset,
-        )
-        all_chunks.extend(prepared)
-        duration_s: float | None = None
-        if prepared:
-            span = (prepared[-1].dt_utc - prepared[0].dt_utc).total_seconds()
-            if span > 0:
-                duration_s = round(span + YAMNET_CHUNK_DURATION_SECONDS, 1)
-            else:
-                duration_s = round(len(prepared) * YAMNET_CHUNK_DURATION_SECONDS, 1)
-        recording_summaries.append(
-            {"name": name, "chunks": len(prepared), "duration_s": duration_s}
-        )
+    mode = effective_threshold_mode(label_map, threshold_mode)
+    if mode == "l90_offset" and selection_l90_db is None:
+        materialized = [(name, list(events)) for name, events in recording_events]
+        recording_events = materialized
+        hist = LevelHist()
+        for name, events in materialized:
+            for chunk in iter_chunks(
+                events, zone=zone, label_map=label_map, theme_by_label=themes,
+                source_file=name, display_db_offset=display_db_offset,
+            ):
+                hist.add(chunk.dba)
+        selection_l90_db = hist.ln()["l90_db"]
 
-    all_chunks.sort(key=lambda c: c.dt_utc)
-
-    label_map, seg_meta = apply_report_segmentation_overrides(
+    final_map, seg_meta = apply_report_segmentation_overrides(
         label_map,
         min_event_chunks=min_event_chunks,
         max_gap_chunks=max_gap_chunks,
@@ -849,63 +852,110 @@ def build_dashboard_report(
         l90_offset_db=l90_offset_db,
         rolling_offset_db=rolling_offset_db,
         split_dip_db=split_dip_db,
-        chunk_dbas=[c.dba for c in all_chunks],
+        selection_l90_db=selection_l90_db,
+    )
+    parts = [
+        ReportPartial.from_events(
+            name,
+            events,
+            zone=zone,
+            label_map=final_map,
+            themes=themes,
+            display_db_offset=display_db_offset,
+        )
+        for name, events in recording_events
+    ]
+    return report_from_partials(
+        parts,
+        label_map=final_map,
+        tz_name=tz_name,
+        tz_warning=tz_warning,
+        site_label=site_label,
+        seg_meta=seg_meta,
+        display_db_offset=display_db_offset,
     )
 
-    acoustic_events = segment_acoustic_events(
-        all_chunks, label_map=label_map, theme_by_label=themes
+
+def _hour_rows(part: ReportPartial) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Chronological timeline rows and By-hour time-budget rows (with gap markers)."""
+    keyed = sorted(
+        ((datetime.fromisoformat(k), hs) for k, hs in part.hours.items()),
+        key=lambda kv: kv[0],
     )
-    assignments = assign_chunk_categories(
-        all_chunks,
-        acoustic_events,
-        label_map=label_map,
-        theme_by_label=themes,
-    )
+    timeline_src = {
+        dt: hs for dt, hs in keyed if hour_has_enough_coverage(hour_coverage_seconds(hs.hist.n))
+    }
+    timeline: list[dict[str, Any]] = []
+    for kind, a, b in _iter_hour_keys_with_gaps(list(timeline_src)):
+        if kind == "gap" and b is not None:
+            timeline.append(_timeline_gap_marker(a, b))
+            continue
+        hour = int(a.hour)
+        timeline.append(
+            {
+                "is_gap": False,
+                "t_local": a.isoformat(timespec="seconds"),
+                "label": a.strftime("%d %b %H:%M"),
+                "date_short": a.strftime("%d %b"),
+                "hour": hour,
+                "period": period_for_hour(hour),
+                **timeline_src[a].stats(),
+            }
+        )
+
+    chunk_dur = float(YAMNET_CHUNK_DURATION_SECONDS)
+    budget_src = {
+        dt: Counter({c: n * chunk_dur for c, n in hs.cats.items()})
+        for dt, hs in keyed
+    }
+    budget_src = {
+        dt: counter
+        for dt, counter in budget_src.items()
+        if hour_has_enough_coverage(float(sum(counter.values())))
+    }
+    return timeline, budget_src  # type: ignore[return-value]
+
+
+def report_from_partials(
+    parts: list[ReportPartial],
+    *,
+    label_map: dict[str, Any],
+    tz_name: str,
+    tz_warning: str | None,
+    site_label: str | None,
+    seg_meta: dict[str, Any],
+    display_db_offset: float = 0.0,
+) -> dict[str, Any]:
+    """Assemble the Zone A/B/C payload from per-recording partials."""
+    part = ReportPartial.merged(parts)
+    chunk_dur = float(YAMNET_CHUNK_DURATION_SECONDS)
 
     # Zone A
-    dbas = [c.dba for c in all_chunks]
-    leq = energetic_leq(dbas)
-    percentiles = _level_percentiles(dbas)
-    daytime_pct = _level_percentiles(
-        [c.dba for c in all_chunks if c.dt_local.hour in DAYTIME_HOURS]
-    )
-    night_pct = _level_percentiles(
-        [c.dba for c in all_chunks if c.dt_local.hour in NIGHT_HOURS]
-    )
+    leq = part.hist_all.leq()
+    percentiles = part.hist_all.ln()
+    daytime_pct = part.hist_daytime.ln()
+    night_pct = part.hist_night.ln()
     context_level = next(
         (v for v in (daytime_pct["l50_db"], percentiles["l50_db"], leq) if v is not None),
         None,
     )
-    top_disturbances = top_peak_disturbances(
-        all_chunks,
-        label_map=label_map,
-        theme_by_label=themes,
-        limit=3,
-        assignments=assignments,
-    )
+    top_disturbances = part.top_disturbances(limit=3)
+    for row in top_disturbances:
+        if row.get("category") == MACRO_UNCLASSIFIED:
+            row["category"], row["label"] = UNIDENTIFIED_LABEL, None
     peak_row = top_disturbances[0] if top_disturbances else None
-    peak_laf = peak_row["lafmax_db"] if peak_row else None
-    peak_at_local = peak_row["at_local"] if peak_row else None
-    peak_at_utc = peak_row["at_utc"] if peak_row else None
 
-    device_counts = Counter(c.device_id for c in all_chunks if c.device_id)
     if site_label and site_label.strip():
         location_id = site_label.strip()
-    elif device_counts:
-        location_id = device_counts.most_common(1)[0][0]
+    elif part.devices:
+        location_id = part.devices.most_common(1)[0][0]
     else:
         location_id = "Unknown site"
-
-    if all_chunks:
-        date_start = format_local_date(all_chunks[0].dt_local)
-        date_end = format_local_date(all_chunks[-1].dt_local)
-    else:
-        date_start = date_end = "—"
-
+    date_start = part.first_date or "—"
+    date_end = part.last_date or "—"
     header_line = f"Site: {location_id} | {_header_date_span(date_start, date_end)}"
-
     total_duration_s = round(
-        sum(float(r["duration_s"]) for r in recording_summaries if r.get("duration_s") is not None),
+        sum(float(r["duration_s"]) for r in part.recordings if r.get("duration_s") is not None),
         1,
     )
 
@@ -921,24 +971,25 @@ def build_dashboard_report(
         "l10_db": percentiles["l10_db"],
         "l50_db": percentiles["l50_db"],
         "l90_db": percentiles["l90_db"],
-        "typical": {
-            "daytime": daytime_pct,
-            "night": night_pct,
-        },
-        "coverage": coverage_summary(all_chunks),
-        "peak_lafmax_db": round(float(peak_laf), 1) if peak_laf is not None else None,
-        "peak_lafmax_at_local": peak_at_local,
-        "peak_lafmax_at_utc": peak_at_utc,
+        "typical": {"daytime": daytime_pct, "night": night_pct},
+        "coverage": part.lived.coverage(),
+        "peak_lafmax_db": round(float(peak_row["lafmax_db"]), 1) if peak_row else None,
+        "peak_lafmax_at_local": peak_row["at_local"] if peak_row else None,
+        "peak_lafmax_at_utc": peak_row["at_utc"] if peak_row else None,
         "top_disturbances": top_disturbances,
-        "recordings": recording_summaries,
-        "chunk_count": len(all_chunks),
-        "duration_s": total_duration_s if recording_summaries else None,
-        "comfort_rating": build_comfort_rating(all_chunks),
-        "lived_experience": build_lived_experience(all_chunks),
+        "recordings": part.recordings,
+        "chunk_count": part.n,
+        "duration_s": total_duration_s if part.recordings else None,
+        "comfort_rating": part.comfort(),
+        "lived_experience": part.lived_experience(),
     }
 
-    typical_day = build_hourly_profile(all_chunks)
-    timeline = build_timeline_profile(all_chunks)
+    # Zone B
+    typical_day = [
+        {"hour": hour, "period": period_for_hour(hour), **part.clock[hour].stats()}
+        for hour in range(24)
+    ]
+    timeline, budget_hours = _hour_rows(part)
     zone_b = {
         "timezone": tz_name,
         "timeline": timeline,
@@ -949,20 +1000,59 @@ def build_dashboard_report(
         "night_hours": sorted(NIGHT_HOURS, key=lambda h: (h < 12, h)),
     }
 
-    diet = sound_diet_from_events(acoustic_events)
-    time_budget = build_time_budget(
-        all_chunks,
-        label_map=label_map,
-        theme_by_label=themes,
-        assignments=assignments,
+    # Zone C
+    def _secs(counter: Counter[str]) -> Counter[str]:
+        return Counter({c: n * chunk_dur for c, n in counter.items()})
+
+    total_s, day_s = _secs(part.budget["total"]), _secs(part.budget["day"])
+    evening_s, night_s = _secs(part.budget["evening"]), _secs(part.budget["night"])
+    hourly_budget: list[dict[str, Any]] = []
+    for kind, a, b in _iter_hour_keys_with_gaps(list(budget_hours)):  # type: ignore[arg-type]
+        if kind == "gap" and b is not None:
+            hourly_budget.append(_timeline_gap_marker(a, b))
+            continue
+        counter = budget_hours[a]  # type: ignore[index]
+        hour = int(a.hour)
+        hourly_budget.append(
+            {
+                "is_gap": False,
+                "t_local": a.isoformat(timespec="seconds"),
+                "label": a.strftime("%d %b %H:%M"),
+                "date_short": a.strftime("%d %b"),
+                "hour": hour,
+                "period": period_for_hour(hour),
+                "seconds_total": round(float(sum(counter.values())), 1),
+                "shares": _budget_rows(counter, label_map=label_map),
+                "unidentified_pct": _unidentified_pct(counter),
+            }
+        )
+    categories = _category_order(
+        label_map, set(total_s) | set(day_s) | set(evening_s) | set(night_s)
     )
-    top_events = sorted(
-        acoustic_events,
-        key=lambda e: (-e.duration_s, -(e.max_dba or 0)),
-    )[:12]
+    time_budget = {
+        "chunk_duration_s": chunk_dur,
+        "categories": categories,
+        "total": _budget_rows(total_s, label_map=label_map),
+        "day": _budget_rows(day_s, label_map=label_map),
+        "evening": _budget_rows(evening_s, label_map=label_map),
+        "night": _budget_rows(night_s, label_map=label_map),
+        "hourly": hourly_budget,
+        "seconds_total": round(float(sum(total_s.values())), 1),
+        "seconds_day": round(float(sum(day_s.values())), 1),
+        "seconds_evening": round(float(sum(evening_s.values())), 1),
+        "seconds_night": round(float(sum(night_s.values())), 1),
+        "unidentified": {
+            "total": _unidentified_pct(total_s),
+            "day": _unidentified_pct(day_s),
+            "evening": _unidentified_pct(evening_s),
+            "night": _unidentified_pct(night_s),
+        },
+    }
+    events = part.events
+    top_events = sorted(events, key=lambda e: (-e.duration_s, -(e.max_dba or 0)))[:12]
     zone_c = {
         "time_budget": time_budget,
-        "sound_diet": diet,
+        "sound_diet": sound_diet_from_events(events),
         "diet_basis": "duration_seconds",
         "acoustic_events_top": [
             {
@@ -977,7 +1067,7 @@ def build_dashboard_report(
             }
             for e in top_events
         ],
-        "sound_events": build_sound_events(acoustic_events, all_chunks),
+        "sound_events": build_sound_events(events, part.covered),
         "takeaway": "",
     }
     briefing = build_takeaway(zone_a=zone_a, zone_b=zone_b, zone_c=zone_c)
@@ -994,14 +1084,7 @@ def build_dashboard_report(
             {"name": r.get("name"), "target_label": r.get("target_label")}
             for r in relabel_rules(label_map)
         ],
-        "acoustic_event_count": len(acoustic_events),
+        "acoustic_event_count": len(events),
         "display_db_offset": float(display_db_offset or 0.0),
     }
-
-    return {
-        "ok": True,
-        "zone_a": zone_a,
-        "zone_b": zone_b,
-        "zone_c": zone_c,
-        "meta": meta,
-    }
+    return {"ok": True, "zone_a": zone_a, "zone_b": zone_b, "zone_c": zone_c, "meta": meta}

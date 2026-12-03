@@ -9,7 +9,6 @@ façade attenuation (not measured indoor levels).
 from __future__ import annotations
 
 import math
-from datetime import date
 from typing import Any
 
 from core.report.periods import (
@@ -17,11 +16,17 @@ from core.report.periods import (
     DAYTIME_HOURS,
     EVENING_HOURS,
     MIN_NIGHT_COVERAGE_S,
+    PERIOD_DAY,
+    PERIOD_EVENING,
     PERIOD_LENGTH_H,
-    coverage_summary,
-    split_nights,
+    PERIOD_NIGHT,
+    chunk_seconds,
+    night_key,
+    period_for_hour,
+    period_has_coverage,
 )
-from core.report.segment import AcousticChunk, energetic_leq
+from core.report.segment import AcousticChunk
+from core.report.stats import leq_from_energy
 
 # Backwards-compatible names (EU Environmental Noise Directive periods, local).
 LDEN_DAY_HOURS = DAY_HOURS            # 07–18
@@ -75,11 +80,6 @@ def _peak_level(chunk: AcousticChunk) -> float:
     return float(chunk.lafmax) if chunk.lafmax is not None else float(chunk.dba)
 
 
-def _period_leq(chunks: list[AcousticChunk], hours: set[int] | frozenset[int]) -> float | None:
-    levels = [c.dba for c in chunks if c.dt_local.hour in hours]
-    return energetic_leq(levels)
-
-
 def count_peak_events(
     chunks: list[AcousticChunk],
     threshold_db: float,
@@ -98,13 +98,165 @@ def count_peak_events(
     return events
 
 
-def night_event_stats(nights: dict[date, list[AcousticChunk]]) -> dict[str, Any] | None:
-    """Loud peaks per complete night, for windows open and closed."""
+class NightStats:
+    """Running totals for one night (23:00–07:00), fed in time order."""
+
+    __slots__ = ("n", "energy", "peak", "open_events", "closed_events", "_last_open", "_last_closed")
+
+    def __init__(self) -> None:
+        self.n = 0
+        self.energy = 0.0
+        self.peak: float | None = None
+        self.open_events = 0
+        self.closed_events = 0
+        self._last_open: float | None = None
+        self._last_closed: float | None = None
+
+    def add(self, dba: float, peak: float, t: float) -> None:
+        self.n += 1
+        self.energy += 10.0 ** (float(dba) / 10.0)
+        if self.peak is None or peak > self.peak:
+            self.peak = peak
+        if peak >= NIGHT_EVENT_OPEN_DB:
+            if self._last_open is None or t - self._last_open > NIGHT_EVENT_MIN_GAP_S:
+                self.open_events += 1
+            self._last_open = t
+        if peak >= NIGHT_EVENT_CLOSED_DB:
+            if self._last_closed is None or t - self._last_closed > NIGHT_EVENT_MIN_GAP_S:
+                self.closed_events += 1
+            self._last_closed = t
+
+    def merge(self, other: "NightStats") -> None:
+        # Recordings of one night are counted separately and added up.
+        self.n += other.n
+        self.energy += other.energy
+        if other.peak is not None and (self.peak is None or other.peak > self.peak):
+            self.peak = other.peak
+        self.open_events += other.open_events
+        self.closed_events += other.closed_events
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"n": self.n, "e": self.energy, "p": self.peak, "o": self.open_events, "c": self.closed_events}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "NightStats":
+        ns = cls()
+        ns.n, ns.energy, ns.peak = int(data["n"]), float(data["e"]), data.get("p")
+        ns.open_events, ns.closed_events = int(data["o"]), int(data["c"])
+        return ns
+
+
+class LivedInputs:
+    """Everything Lived Experience, Lden and coverage need, as mergeable totals."""
+
+    __slots__ = ("period_n", "day_energy", "evening_energy", "daytime_peak", "nights")
+
+    def __init__(self) -> None:
+        self.period_n = {PERIOD_DAY: 0, PERIOD_EVENING: 0, PERIOD_NIGHT: 0}
+        self.day_energy = 0.0      # 07–19, for Lday
+        self.evening_energy = 0.0  # 19–23, for Levening
+        self.daytime_peak: float | None = None  # 07–23
+        self.nights: dict[str, NightStats] = {}
+
+    def add(self, chunk: AcousticChunk) -> None:
+        """Feed chunks of one recording in time order."""
+        hour = chunk.dt_local.hour
+        period = period_for_hour(hour)
+        self.period_n[period] += 1
+        level = float(chunk.dba)
+        peak = _peak_level(chunk)
+        if period == PERIOD_NIGHT:
+            key = night_key(chunk)
+            ns = self.nights.get(key.isoformat()) if key else None
+            if ns is None and key is not None:
+                ns = self.nights[key.isoformat()] = NightStats()
+            if ns is not None:
+                ns.add(level, peak, chunk.dt_utc.timestamp())
+            return
+        energy = 10.0 ** (level / 10.0)
+        if period == PERIOD_DAY:
+            self.day_energy += energy
+        else:
+            self.evening_energy += energy
+        if hour in DAYTIME_HOURS and (self.daytime_peak is None or peak > self.daytime_peak):
+            self.daytime_peak = peak
+
+    def merge(self, other: "LivedInputs") -> None:
+        for k, v in other.period_n.items():
+            self.period_n[k] += v
+        self.day_energy += other.day_energy
+        self.evening_energy += other.evening_energy
+        if other.daytime_peak is not None and (
+            self.daytime_peak is None or other.daytime_peak > self.daytime_peak
+        ):
+            self.daytime_peak = other.daytime_peak
+        for key, ns in other.nights.items():
+            if key in self.nights:
+                self.nights[key].merge(ns)
+            else:
+                self.nights[key] = NightStats.from_dict(ns.to_dict())
+
+    def complete_nights(self) -> dict[str, NightStats]:
+        return {k: v for k, v in self.nights.items() if chunk_seconds(v.n) >= MIN_NIGHT_COVERAGE_S}
+
+    def coverage(self) -> dict[str, Any]:
+        """Same shape as ``periods.coverage_summary``."""
+        secs = {k: round(chunk_seconds(n), 1) for k, n in self.period_n.items()}
+        complete = self.complete_nights()
+        partial = [v for k, v in self.nights.items() if k not in complete]
+        return {
+            "seconds": secs,
+            "complete_nights": len(complete),
+            "partial_nights": len(partial),
+            "night_seconds_partial": round(sum(chunk_seconds(v.n) for v in partial), 1),
+            "day_ok": period_has_coverage(PERIOD_DAY, secs[PERIOD_DAY]),
+            "evening_ok": period_has_coverage(PERIOD_EVENING, secs[PERIOD_EVENING]),
+            "night_ok": bool(complete),
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "period_n": self.period_n,
+            "day_e": self.day_energy,
+            "evening_e": self.evening_energy,
+            "daytime_peak": self.daytime_peak,
+            "nights": {k: v.to_dict() for k, v in self.nights.items()},
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "LivedInputs":
+        li = cls()
+        li.period_n = {k: int(v) for k, v in data["period_n"].items()}
+        li.day_energy = float(data["day_e"])
+        li.evening_energy = float(data["evening_e"])
+        li.daytime_peak = data.get("daytime_peak")
+        li.nights = {k: NightStats.from_dict(v) for k, v in (data.get("nights") or {}).items()}
+        return li
+
+
+def lived_inputs_from_chunks(chunks: list[AcousticChunk]) -> LivedInputs:
+    li = LivedInputs()
+    for c in sorted(chunks, key=lambda c: c.dt_utc):
+        li.add(c)
+    return li
+
+
+def night_event_stats(nights: dict[Any, Any]) -> dict[str, Any] | None:
+    """Loud peaks per complete night, for windows open and closed.
+
+    Accepts ``NightStats`` values, or lists of chunks (counted on the fly).
+    """
     if not nights:
         return None
-    open_counts = [count_peak_events(m, NIGHT_EVENT_OPEN_DB) for m in nights.values()]
-    closed_counts = [count_peak_events(m, NIGHT_EVENT_CLOSED_DB) for m in nights.values()]
-    n = len(nights)
+    open_counts, closed_counts = [], []
+    for value in nights.values():
+        if isinstance(value, NightStats):
+            open_counts.append(value.open_events)
+            closed_counts.append(value.closed_events)
+        else:
+            open_counts.append(count_peak_events(value, NIGHT_EVENT_OPEN_DB))
+            closed_counts.append(count_peak_events(value, NIGHT_EVENT_CLOSED_DB))
+    n = len(open_counts)
     return {
         "nights": n,
         "per_night_open": round(sum(open_counts) / n, 1),
@@ -118,20 +270,20 @@ def night_event_stats(nights: dict[date, list[AcousticChunk]]) -> dict[str, Any]
     }
 
 
-def compute_lden_db(chunks: list[AcousticChunk]) -> dict[str, Any]:
+def lden_from_inputs(inp: LivedInputs) -> dict[str, Any]:
     """EU-style Lden from day / evening / night energetic means.
 
     Night uses complete nights only (≥ 6 h between 23:00 and 07:00). Lden is
     only returned when day, evening and night each have enough coverage; it is
     never re-weighted from missing periods.
     """
-    complete, _partial = split_nights(chunks)
-    night_chunks = [c for members in complete.values() for c in members]
-
-    day = _period_leq(chunks, DAY_HOURS)
-    evening = _period_leq(chunks, EVENING_HOURS)
-    night = energetic_leq([c.dba for c in night_chunks])
-    coverage = coverage_summary(chunks)
+    complete = inp.complete_nights()
+    day = leq_from_energy(inp.day_energy, inp.period_n[PERIOD_DAY])
+    evening = leq_from_energy(inp.evening_energy, inp.period_n[PERIOD_EVENING])
+    night = leq_from_energy(
+        sum(v.energy for v in complete.values()), sum(v.n for v in complete.values())
+    )
+    coverage = inp.coverage()
 
     lden: float | None = None
     if (
@@ -160,8 +312,11 @@ def compute_lden_db(chunks: list[AcousticChunk]) -> dict[str, Any]:
         "has_evening": evening is not None,
         "has_night": night is not None,
         "coverage": coverage,
-        "complete_nights": complete,
     }
+
+
+def compute_lden_db(chunks: list[AcousticChunk]) -> dict[str, Any]:
+    return lden_from_inputs(lived_inputs_from_chunks(chunks))
 
 
 def _badge(label: str, tone: str) -> dict[str, str]:
@@ -445,18 +600,22 @@ def build_lived_experience(chunks: list[AcousticChunk]) -> dict[str, Any] | None
     """Build Lived Experience payload for zone_a, or None if no chunks."""
     if not chunks:
         return None
+    return lived_from_inputs(lived_inputs_from_chunks(chunks))
 
-    metrics = compute_lden_db(chunks)
+
+def lived_from_inputs(inp: LivedInputs) -> dict[str, Any] | None:
+    """Lived Experience payload from mergeable totals (see ``LivedInputs``)."""
+    if not any(inp.period_n.values()):
+        return None
+    metrics = lden_from_inputs(inp)
     coverage = metrics["coverage"]
-    complete_nights = metrics["complete_nights"]
+    complete_nights = inp.complete_nights()
     lden = metrics["lden_db"]
     lnight = metrics["lnight_db"]
     lday = metrics["lday_db"]
 
-    night_chunks = [c for members in complete_nights.values() for c in members]
-    daytime_chunks = [c for c in chunks if c.dt_local.hour in DAYTIME_HOURS]
-    night_peak = max((_peak_level(c) for c in night_chunks), default=None)
-    day_peak = max((_peak_level(c) for c in daytime_chunks), default=None)
+    night_peak = max((v.peak for v in complete_nights.values() if v.peak is not None), default=None)
+    day_peak = inp.daytime_peak
     events = night_event_stats(complete_nights)
 
     # Office: full day–evening–night average when available, else the day level.

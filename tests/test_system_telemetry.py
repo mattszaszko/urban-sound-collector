@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import MagicMock, patch
 
-from web import app as web_app
+from web import system_health as web_app
 
 
 class SystemTelemetryHelpersTests(unittest.TestCase):
@@ -30,8 +30,8 @@ class SystemTelemetryHelpersTests(unittest.TestCase):
         self.assertEqual(web_app._level_from_ping_ms(None, ping_ok=False), "critical")
         self.assertGreater(web_app._signal_pct_from_dbm(-50), web_app._signal_pct_from_dbm(-80))
 
-    @patch("web.app.shutil.which", return_value="/usr/bin/vcgencmd")
-    @patch("web.app.subprocess.run")
+    @patch("web.system_health.shutil.which", return_value="/usr/bin/vcgencmd")
+    @patch("web.system_health.subprocess.run")
     def test_throttle_status_parses_flags(self, run: MagicMock, _which: MagicMock) -> None:
         run.return_value = MagicMock(stdout="throttled=0x50005\n", returncode=0)
         status = web_app._pi_throttle_status()
@@ -42,10 +42,10 @@ class SystemTelemetryHelpersTests(unittest.TestCase):
         self.assertTrue(status["since_boot"]["throttled"])
         self.assertEqual(status["level"], "critical")
 
-    @patch("web.app._default_network_iface", return_value="wlan0")
-    @patch("web.app._iface_kind", return_value="wifi")
-    @patch("web.app._wifi_link_info")
-    @patch("web.app._ping_rtt_ms", return_value=(True, 24.0))
+    @patch("web.system_health._default_network_iface", return_value="wlan0")
+    @patch("web.system_health._iface_kind", return_value="wifi")
+    @patch("web.system_health._wifi_link_info")
+    @patch("web.system_health._ping_rtt_ms", return_value=(True, 24.0))
     def test_network_status_wifi(
         self,
         _ping: MagicMock,
@@ -62,16 +62,16 @@ class SystemTelemetryHelpersTests(unittest.TestCase):
         self.assertEqual(net["level"], "ok")
         self.assertIn("dBm", net["value_text"])
 
-    @patch("web.app.psutil.cpu_percent", return_value=42.0)
-    @patch("web.app.psutil.cpu_count", return_value=4)
-    @patch("web.app.psutil.virtual_memory")
-    @patch("web.app.psutil.boot_time", return_value=1_700_000_000)
-    @patch("web.app.time.time", return_value=1_700_003_600)
-    @patch("web.app._read_cpu_temp_c", return_value=61.5)
-    @patch("web.app._pi_throttle_status", return_value=None)
-    @patch("web.app._disk_usage_summary")
-    @patch("web.app._network_status")
-    @patch("web.app.hostname", return_value="pi-test")
+    @patch("web.system_health.psutil.cpu_percent", return_value=42.0)
+    @patch("web.system_health.psutil.cpu_count", return_value=4)
+    @patch("web.system_health.psutil.virtual_memory")
+    @patch("web.system_health.psutil.boot_time", return_value=1_700_000_000)
+    @patch("web.system_health.time.time", return_value=1_700_003_600)
+    @patch("web.system_health._read_cpu_temp_c", return_value=61.5)
+    @patch("web.system_health._pi_throttle_status", return_value=None)
+    @patch("web.system_health._disk_usage_summary")
+    @patch("web.system_health._network_status")
+    @patch("web.system_health.hostname", return_value="pi-test")
     def test_system_telemetry_snapshot(
         self,
         _host: MagicMock,
@@ -121,7 +121,7 @@ class SystemTelemetryHelpersTests(unittest.TestCase):
             "value_text": "-55 dBm",
             "note": "wlan0 · Studio · -55 dBm · 18 ms to net",
         }
-        with patch("web.app.os.getloadavg", return_value=(0.5, 0.6, 0.7), create=True):
+        with patch("web.system_health.os.getloadavg", return_value=(0.5, 0.6, 0.7), create=True):
             snap = web_app._system_telemetry()
         self.assertTrue(snap["ok"])
         self.assertEqual(snap["hostname"], "pi-test")

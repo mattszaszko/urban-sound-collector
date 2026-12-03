@@ -107,10 +107,11 @@ except Exception:  # noqa: BLE001
 class LoginRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         import web.app as webapp
+        from web import auth as auth_mod
 
         self.webapp = webapp
-        webapp.LOGIN_THROTTLE.reset("203.0.113.50")
-        webapp.LOGIN_THROTTLE.reset("127.0.0.1")
+        auth_mod.LOGIN_THROTTLE.reset("203.0.113.50")
+        auth_mod.LOGIN_THROTTLE.reset("127.0.0.1")
         self.client = TestClient(webapp.app, client=("127.0.0.1", 50000))
 
     def _post(self, password: str, **headers: str):
