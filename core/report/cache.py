@@ -31,7 +31,7 @@ from core.report.timeutil import DEFAULT_SITE_TIMEZONE, resolve_zone
 from core.report.votes import load_display_theme_map
 
 # Bump when report logic changes in a way that affects cached summaries.
-REPORT_LOGIC_VERSION = 2
+REPORT_LOGIC_VERSION = 3  # 3: night peak moments last 30 s from their start
 SUFFIX = ".report.json"
 HEAD_BYTES = 4096
 

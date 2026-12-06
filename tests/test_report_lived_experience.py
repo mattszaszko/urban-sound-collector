@@ -14,6 +14,7 @@ from core.report.lived_experience import (
     NIGHT_EVENT_OPEN_DB,
     WHO_ROAD_LDEN_DB,
     WHO_ROAD_LNIGHT_DB,
+    NightStats,
     build_lived_experience,
     compute_lden_db,
     count_peak_events,
@@ -139,6 +140,38 @@ class NightEventTests(unittest.TestCase):
         ]
         self.assertEqual(count_peak_events(chunks, NIGHT_EVENT_OPEN_DB), 2)
         self.assertEqual(count_peak_events(chunks, NIGHT_EVENT_CLOSED_DB), 0)
+
+    def test_long_loud_stretch_counts_once_per_30_s(self) -> None:
+        # Ten minutes above 60 dB, one reading a second: 20 moments, not 1.
+        start = datetime(2026, 1, 16, 2, 0)
+        chunks = [_chunk_at(start + timedelta(seconds=s), dba=58.0, lafmax=63.0) for s in range(600)]
+        self.assertEqual(count_peak_events(chunks, NIGHT_EVENT_OPEN_DB), 20)
+
+    def test_closed_count_never_exceeds_open_count(self) -> None:
+        # A busy road at night: the level stays above 60 dB with short peaks above 75 dB
+        # every 40 s. Before the fix this gave 1 open-window moment and 15 closed.
+        start = datetime(2026, 1, 16, 2, 0)
+        chunks = [
+            _chunk_at(start + timedelta(seconds=s), dba=60.0, lafmax=78.0 if s % 40 == 0 else 64.0)
+            for s in range(600)
+        ]
+        open_n = count_peak_events(chunks, NIGHT_EVENT_OPEN_DB)
+        closed_n = count_peak_events(chunks, NIGHT_EVENT_CLOSED_DB)
+        self.assertEqual(closed_n, 15)
+        self.assertGreaterEqual(open_n, closed_n)
+
+    def test_night_stats_count_like_count_peak_events(self) -> None:
+        start = datetime(2026, 1, 16, 2, 0)
+        chunks = [
+            _chunk_at(start + timedelta(seconds=s), dba=60.0, lafmax=(78.0 if s % 40 == 0 else 64.0) if s < 300 else 50.0)
+            for s in range(600)
+        ]
+        ns = NightStats()
+        for c in chunks:
+            ns.add(c.dba, c.lafmax, c.dt_utc.timestamp())
+        self.assertEqual(ns.open_events, count_peak_events(chunks, NIGHT_EVENT_OPEN_DB))
+        self.assertEqual(ns.closed_events, count_peak_events(chunks, NIGHT_EVENT_CLOSED_DB))
+        self.assertGreaterEqual(ns.open_events, ns.closed_events)
 
     def test_stats_on_sleep_card(self) -> None:
         night = _with_peaks(_night(40.0), count=12, level=65.0)
