@@ -1,3 +1,54 @@
+{% macro site_fields(prefix) %}
+<div class="site-fields" data-site-fields="{{ prefix }}">
+  <label for="{{ prefix }}-address">Address</label>
+  <div class="site-address">
+    <input type="text" id="{{ prefix }}-address" data-site-address autocomplete="off"
+           placeholder="Street and number, or postcode" role="combobox"
+           aria-autocomplete="list" aria-expanded="false" aria-controls="{{ prefix }}-address-list">
+    <ul class="site-suggest" id="{{ prefix }}-address-list" data-site-suggest role="listbox" hidden></ul>
+  </div>
+  <div class="field-note" data-site-address-note>Pick the home from the suggestions (PDOK address search).</div>
+  <div class="site-grid">
+    <div>
+      <label for="{{ prefix }}-side">Side of the home</label>
+      <select id="{{ prefix }}-side" data-site-side>
+        <option value="">Don't know</option>
+        <option value="north">North</option>
+        <option value="north-east">North-east</option>
+        <option value="east">East</option>
+        <option value="south-east">South-east</option>
+        <option value="south">South</option>
+        <option value="south-west">South-west</option>
+        <option value="west">West</option>
+        <option value="north-west">North-west</option>
+      </select>
+    </div>
+    <div>
+      <label for="{{ prefix }}-floor">Floor</label>
+      <input type="number" id="{{ prefix }}-floor" data-site-floor min="0" max="100" step="1"
+             inputmode="numeric" placeholder="0 = ground floor">
+    </div>
+  </div>
+  <label for="{{ prefix }}-mounting">Mounting</label>
+  <select id="{{ prefix }}-mounting" data-site-mounting>
+    <option value="">Don't know</option>
+    <option value="facade">On the façade</option>
+    <option value="free_field">Free-standing (balcony, garden)</option>
+    <option value="window">Behind an open window</option>
+    <option value="indoor">Indoors</option>
+  </select>
+  <label for="{{ prefix }}-note">Note</label>
+  <input type="text" id="{{ prefix }}-note" data-site-note maxlength="500"
+         placeholder="For example: scaffolding next door this week">
+  <label class="check-row" style="margin-top:.65rem">
+    <input type="checkbox" data-site-publish>
+    <div>
+      The customer agrees to show this measurement on the noise map
+      <span>The location is shown roughly, never the house number. Leave unticked if you're not sure.</span>
+    </div>
+  </label>
+</div>
+{% endmacro %}
 <!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -290,6 +341,13 @@
         (UTC start time appended automatically)
       </div>
 
+      <details class="site-details" id="start-site-details">
+        <summary>Where is the device? <span class="site-summary-hint" id="start-site-summary">Optional</span></summary>
+        {{ site_fields("start-site") }}
+        <button type="button" class="link-btn site-clear" id="start-site-clear">Clear site</button>
+      </details>
+      <input type="hidden" name="site" id="start-site" value="">
+
       <input type="hidden" name="device_id" id="start-device-id" value="{{ default_device_id }}">
       <input type="hidden" name="alsa_device" id="start-alsa-device" value="{{ default_alsa_device }}">
       <input type="hidden" name="gate_sensitivity_db" id="start-gate-sensitivity"
@@ -408,6 +466,9 @@
     {% if recordings %}
     <div class="data-toolbar">
       <button type="button" class="btn" id="generate-report-btn" disabled>Generate report</button>
+      {% if user_role != 'viewer' %}
+      <button type="button" class="btn-secondary-sm" id="site-bulk-btn" disabled>Set site</button>
+      {% endif %}
       <button type="button" class="btn-danger-sm" id="bulk-delete-btn" disabled>Delete selected</button>
     </div>
     {% endif %}
@@ -425,6 +486,9 @@
         </th>
         <th scope="col">
           <button type="button" class="th-sort" data-sort="name">Name <span class="sort-ind" aria-hidden="true"></span></button>
+        </th>
+        <th scope="col">
+          <button type="button" class="th-sort" data-sort="site">Site <span class="sort-ind" aria-hidden="true"></span></button>
         </th>
         <th scope="col">
           <button type="button" class="th-sort" data-sort="started" aria-sort="descending">Started <span class="sort-ind" aria-hidden="true"></span></button>
@@ -453,6 +517,7 @@
           data-recording-name="{{ recording.name }}"
           data-has-wav="{{ '1' if recording.has_wav or recording.has_audio else '0' }}"
           data-sort-name="{{ recording.name|lower }}"
+          data-sort-site="{{ (recording.site_label or '')|lower }}"
           data-sort-started="{{ recording.started_ts }}"
           data-sort-duration="{{ recording.duration_s if recording.duration_s is not none else -1 }}"
           data-sort-events="{{ recording.lines }}"
@@ -464,6 +529,16 @@
                  aria-label="Select {{ recording.name }}">
         </td>
         <td class="col-name">{{ recording.name }}</td>
+        <td class="col-site">
+          {% if user_role == 'viewer' %}
+            <span class="{{ 'site-label' if recording.site_label else 'col-muted' }}">{{ recording.site_label or '—' }}</span>
+          {% else %}
+            <button type="button" class="site-btn{{ '' if recording.site_label else ' site-btn-empty' }}"
+                    data-site-edit="{{ recording.name }}"
+                    data-site='{{ recording.site | tojson }}'
+                    title="{{ recording.site.address_label if recording.site else 'Add where the device was' }}">{{ recording.site_label or 'Add site' }}</button>
+          {% endif %}
+        </td>
         <td class="col-muted">{{ recording.started_display }}</td>
         <td class="col-muted col-num">{{ recording.duration_label or '—' }}</td>
         <td class="col-num">{{ recording.lines }}</td>
@@ -922,18 +997,18 @@
         sub-windows and a 4&nbsp;dB ΔRMS jump can also open the gate for short impulses.
       </div>
 
-      <label for="settings-display-db-offset">Display dBA offset (dB)</label>
+      <label for="settings-display-db-offset">Calibration offset (dB)</label>
       <input type="number" id="settings-display-db-offset" step="0.1" min="-40" max="40"
              value="{{ display_db_offset }}">
       <div class="field-note">
-        Added to dBA / LAFmax in the live UI, Inspect, and reports only — raw JSONL
-        values are unchanged. Use to align this Pi with another device
+        The calibration result for this Pi. Added to dBA / LAFmax in the live view,
+        Inspect, reports and exports; raw JSONL values stay unchanged
         (e.g. <code>-5.4</code>). Range ±40. Saved to <code>.env</code> as
         <code>DISPLAY_DB_OFFSET</code>.
       </div>
       <div class="btn-row" style="margin-top:.5rem">
         <button type="button" class="btn btn-start" id="settings-display-offset-save"
-                style="width:auto;margin:0;max-width:16rem">Save display offset</button>
+                style="width:auto;margin:0;max-width:16rem">Save calibration offset</button>
       </div>
       <div class="inline-status" id="settings-display-offset-status"></div>
     </div>
@@ -1304,6 +1379,21 @@
       Wait until the Pi’s activity LED is off, then disconnect USB power.
     </p>
     <p class="shutdown-host" id="shutdown-host"></p>
+  </div>
+</div>
+
+<div id="site-overlay" role="dialog" aria-modal="true" aria-labelledby="site-dialog-title" hidden>
+  <div class="site-panel">
+    <h3 id="site-dialog-title">Where was the device?</h3>
+    <p id="site-dialog-summary">Saved next to the recording, for the noise map.</p>
+    {{ site_fields("dialog-site") }}
+    <div id="site-dialog-error" class="inline-status err" style="margin-top:.55rem"></div>
+    <div class="site-actions">
+      <button type="button" class="btn-cancel" id="site-dialog-remove">Remove site</button>
+      <span class="site-actions-gap"></span>
+      <button type="button" class="btn-cancel" id="site-dialog-cancel">Cancel</button>
+      <button type="button" class="btn btn-start" id="site-dialog-save">Save</button>
+    </div>
   </div>
 </div>
 

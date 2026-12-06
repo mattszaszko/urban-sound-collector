@@ -242,9 +242,10 @@ One JSON object per line (~1 Hz):
   The web UI maps these A-weighted shares to **Dark / Mid / Bright** (timbre /
   frequency balance — not YAMNet/CLAP sound-type labels) for the Spectrum status
   widget and for coloring the live / Inspect dBA line by spectral centroid.
-- **`DISPLAY_DB_OFFSET`**: per-Pi display/analysis offset (dB) applied only in the
-  web UI (live status, Inspect, reports). Raw `dBA_spl` / `LAFmax_dB` in JSONL are
-  never modified. Use to align devices (e.g. `-5.4`).
+- **`DISPLAY_DB_OFFSET`** ("Calibration offset" in Settings): the per-Pi calibration
+  result (dB), applied in the web UI (live status, Inspect, reports). Raw `dBA_spl` /
+  `LAFmax_dB` in JSONL are never modified, so true levels = stored value + this offset.
+  It belongs to the device: match it by `device_id` (e.g. `-5.4`).
 
 Disable spectrum with **`--no-spectrum`** (Branch A + B only).
 
@@ -413,6 +414,10 @@ device — phone, PC, anywhere on the internet — via a **Cloudflare Tunnel**
     after 2 chunks below open or too cold
   - Optional **Record audio** — ungained mic FLAC (default) or WAV next to the JSONL
     (WAV ~330 MB/hour; FLAC usually much smaller, lossless)
+  - Optional **Where is the device?** — the home's address (PDOK search, BAG address
+    ID), side, floor, mounting, a note, and whether the customer agrees to show the
+    measurement on the noiserisk map. Saved as `<name>.site.json` next to the JSONL
+    (`core/site.py`); the last site is remembered for the next start
 - Stop an active recording
 - Live status: chunk count, elapsed time, last label, dBA, last CLAP, Spectrum
   Dark/Mid/Bright (A-weighted frequency balance; polls every 1 s)
@@ -429,6 +434,9 @@ device — phone, PC, anywhere on the internet — via a **Cloudflare Tunnel**
   The Inspect chart loads a **full-resolution ~2 min window** on demand as you
   scrub (so long overnight files stay dense in view); the scrubber itself may be
   coarse on very long recordings.
+  The **Site** column shows where each recording was made; click it (or select
+  rows → **Set site**) to add or change the site for existing recordings. A report
+  whose recordings share one site names its address in the header.
   Multi-select recordings → **Generate report** opens `/report` with a three-zone
   dashboard: ambient L<sub>eq</sub> + peak LAFmax, a chronological hourly
   L<sub>eq</sub> timeline (optional **Typical day** clock-hour view; local time via
@@ -569,7 +577,7 @@ sudo bash ~/urban-sound-collector/web/setup-shutdown-sudoers.sh
 | `DEVICE_ID` | *(hostname)* | Logical id in JSONL; empty = Pi hostname |
 | `SITE_LABEL` | *(empty)* | Human label shown in web UI (set per Pi) |
 | `SITE_TIMEZONE` | `Europe/Amsterdam` | IANA zone for multi-recording report hours / night shading |
-| `DISPLAY_DB_OFFSET` | `0` | Display/analysis-only dBA offset (±40); not written into JSONL |
+| `DISPLAY_DB_OFFSET` | `0` | Calibration offset in dB (±40), "Calibration offset" in Settings; not written into JSONL |
 | `AUDIO_FORMAT` | `flac` | Container when Record audio is on (`flac` or `wav`) |
 | `PUBLIC_URL` | *(empty)* | This Pi's public URL (set per Pi) |
 | `ALSA_DEVICE` | `plughw:CARD=sndrpigooglevoi,DEV=0` | Default ALSA device in UI |
