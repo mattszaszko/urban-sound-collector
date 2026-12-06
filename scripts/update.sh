@@ -85,7 +85,7 @@ sudo systemctl restart "$SERVICE"
 
 printf 'Waiting for it to answer'
 for _ in $(seq 1 60); do
-  if curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/login"; then
+  if curl -fs -o /dev/null "http://127.0.0.1:${PORT}/login"; then
     echo " ok."
     break
   fi
