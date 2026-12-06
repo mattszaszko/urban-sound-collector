@@ -16,7 +16,12 @@ from core.report.cache import (
     build_report_for_files,
     report_cache_path,
 )
-from core.report.export import FORMAT, SITE_FIELDS, export_measurements
+from core.report.export import (
+    FORMAT,
+    SITE_FIELDS,
+    export_measurements,
+    measurement_file_name,
+)
 from core.report.partial import ReportPartial
 from core.report.votes import clear_label_map_cache, load_display_theme_map
 from core.site import load_site, mounting_correction_db, save_site
@@ -121,7 +126,7 @@ class MeasurementExportTests(unittest.TestCase):
         cls.out = Path(cls._tmp.name) / "out"
         cls.when = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
         cls.results = export_measurements(cls.rec, cls.out, default_offset_db=1.5, exported_at=cls.when)
-        cls.file = cls.out / f"{SITE['address_id']}.measurement.json"
+        cls.file = cls.out / f"lijnmarkt-20-utrecht_{SITE['address_id']}.measurement.json"
         cls.doc = json.loads(cls.file.read_text(encoding="utf-8"))
 
     @classmethod
@@ -317,9 +322,45 @@ class MeasurementExportRulesTests(unittest.TestCase):
         self.assertIn("set where the sensor was mounted", res.error)
         self.assertIn("Behind an open window", res.error)
 
+    def test_different_addresses_are_never_merged(self) -> None:
+        # Same street, number and city name, different addresses: two files, two names.
+        self._rec("a.jsonl", SITE)
+        self._rec("b.jsonl", {**SITE, "address_id": "0344200000777777"})
+        results = export_measurements(self.rec, self.out)
+        self.assertEqual([r.recordings for r in results], [["a.jsonl"], ["b.jsonl"]])
+        names = sorted(p.name for p in self.out.iterdir())
+        self.assertEqual(
+            names,
+            [
+                "lijnmarkt-20-utrecht_0344200000123456.measurement.json",
+                "lijnmarkt-20-utrecht_0344200000777777.measurement.json",
+            ],
+        )
+        for res in results:
+            doc = json.loads(res.path.read_text(encoding="utf-8"))
+            self.assertEqual(doc["site"]["address_id"], res.address_id)
+            self.assertEqual(doc["period"]["recordings"], 1)
+
     def test_recordings_without_site_are_skipped(self) -> None:
         _write(self.rec / "x.jsonl", START, 60)
         self.assertEqual(export_measurements(self.rec, self.out), [])
+
+
+class FileNameTests(unittest.TestCase):
+    def test_readable_name_keeps_the_address_id(self) -> None:
+        cases = {
+            "Vleutenseweg 385, 3532HH Utrecht": "vleutenseweg-385-utrecht_adr-1.measurement.json",
+            "Lijnmarkt 20 A, 3511 KH Utrecht": "lijnmarkt-20-a-utrecht_adr-1.measurement.json",
+            "Café Straße 1-3, 1234AB ’s-Hertogenbosch": "cafe-strasse-1-3-s-hertogenbosch_adr-1.measurement.json",
+            "Hoofdstraat 1": "hoofdstraat-1_adr-1.measurement.json",
+            "": "adr-1.measurement.json",
+        }
+        for label, expected in cases.items():
+            with self.subTest(label=label):
+                self.assertEqual(measurement_file_name("adr-1", label), expected)
+        self.assertEqual(measurement_file_name("adr-1", None), "adr-1.measurement.json")
+        long = measurement_file_name("adr-1", "A" * 300 + " 1, 1234AB Utrecht")
+        self.assertLessEqual(len(long), 80 + len("_adr-1.measurement.json"))
 
 
 if __name__ == "__main__":

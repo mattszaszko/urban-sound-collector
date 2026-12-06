@@ -293,10 +293,11 @@ class WebApiTests(unittest.TestCase):
         preview = self._preview(c)
         self.assertEqual(preview["stage"], "done")
         self.assertEqual((preview["exportable"], preview["refused"]), (1, 0))
-        file_name = f"{SITE['address_id']}.measurement.json"
+        file_name = f"lijnmarkt-20-utrecht_{SITE['address_id']}.measurement.json"
         self.assertEqual(preview["file_name"], file_name)
         self.assertEqual(preview["sites"][0]["address_label"], SITE["address_label"])
         self.assertEqual(preview["sites"][0]["recordings"], [self.name])
+        self.assertEqual(preview["sites"][0]["file_name"], file_name)
         r = c.post("/api/measurements/download", json={})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.headers["cache-control"], "no-store")
@@ -315,6 +316,7 @@ class WebApiTests(unittest.TestCase):
         _recording(self.rec_dir / "rec2.jsonl", n=120)
         c = self._client("admin")
         c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})
+        # Same street and number, another address: never merged, one file each.
         c.post("/api/recordings/site", json={"files": ["rec2.jsonl"], "site": {**SITE, "address_id": "adr-two"}})
         preview = self._preview(c)
         self.assertEqual(preview["exportable"], 2)
@@ -326,9 +328,12 @@ class WebApiTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
             self.assertEqual(
                 sorted(zf.namelist()),
-                sorted(["adr-two.measurement.json", f"{SITE['address_id']}.measurement.json"]),
+                sorted([
+                    "lijnmarkt-20-utrecht_adr-two.measurement.json",
+                    f"lijnmarkt-20-utrecht_{SITE['address_id']}.measurement.json",
+                ]),
             )
-            doc = json.loads(zf.read("adr-two.measurement.json"))
+            doc = json.loads(zf.read("lijnmarkt-20-utrecht_adr-two.measurement.json"))
             self.assertEqual(doc["site"]["address_id"], "adr-two")
 
     def test_ticked_recordings_only_and_refusals(self) -> None:

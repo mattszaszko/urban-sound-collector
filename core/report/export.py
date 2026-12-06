@@ -4,6 +4,7 @@ Format ``noiserisk.measurement/1`` as agreed in noiserisk-map
 ``docs/measurement-contract.md`` (section 2). All recordings whose site record
 (``<name>.site.json``) has the same ``address_id`` form one site: their report
 summaries (``ReportPartial``, cached as ``<name>.report.json``) are merged.
+Different addresses are never merged: always one file per address.
 
 The file holds only totals: levels per period, coverage, event counts and
 loud night peaks. Never audio, snippets, per-second levels, loudest-moment
@@ -26,6 +27,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
@@ -67,6 +69,9 @@ SITE_FIELDS = ("address_id", "address_label", "lat", "lon", "side", "floor", "mo
 MUST_MATCH = ("side", "floor", "mounting")
 PERIOD_HOURS = {PERIOD_DAY: DAY_HOURS, PERIOD_EVENING: EVENING_HOURS, PERIOD_NIGHT: NIGHT_HOURS}
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Dutch postcode at the start of the "3511KH Utrecht" part of an address label.
+_POSTCODE = re.compile(r"^\d{4}\s?[A-Za-z]{2}(?=\s|$)")
+MAX_SLUG = 80
 # Lines read to find a recording's device_id before its summary is built.
 DEVICE_SCAN_LINES = 200
 
@@ -86,7 +91,7 @@ class SiteExport:
 
     @property
     def file_name(self) -> str:
-        return f"{self.address_id}{SUFFIX}"
+        return measurement_file_name(self.address_id, self.address_label)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -109,6 +114,34 @@ def sites_by_address(recordings_dir: Path) -> dict[str, list[tuple[Path, dict[st
         if site:
             groups.setdefault(site["address_id"], []).append((path, site))
     return groups
+
+
+def _slug(text: str) -> str:
+    text = text.replace("ß", "ss").replace("ẞ", "SS")
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
+
+
+def address_slug(address_label: str | None) -> str:
+    """'Vleutenseweg 385, 3532HH Utrecht' -> 'vleutenseweg-385-utrecht' ('' if unusable)."""
+    parts = [p.strip() for p in str(address_label or "").split(",") if p.strip()]
+    if not parts:
+        return ""
+    street = parts[0]
+    city = parts[-1] if len(parts) > 1 else ""
+    city = _POSTCODE.sub("", city).strip()
+    return _slug(f"{street} {city}")[:MAX_SLUG].strip("-")
+
+
+def measurement_file_name(address_id: str, address_label: str | None = None) -> str:
+    """``<street>-<number>-<city>_<address_id>.measurement.json``.
+
+    The readable part is for people; the address ID keeps two homes with the
+    same street, number and city name apart. The map reads the address from the
+    content, never from the name.
+    """
+    slug = address_slug(address_label)
+    return f"{slug}_{address_id}{SUFFIX}" if slug else f"{address_id}{SUFFIX}"
 
 
 def _describe(value: Any) -> str:

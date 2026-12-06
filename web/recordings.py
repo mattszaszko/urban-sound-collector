@@ -537,8 +537,13 @@ def measurement_preview_payload(results: list[SiteExport]) -> dict[str, Any]:
         "exportable": len(ok),
         "refused": sum(1 for r in results if r.error),
         "file_name": file_name,
+        # One file per address: different addresses are never merged.
         "sites": [
-            {k: v for k, v in r.to_dict().items() if k != "file"} for r in results
+            {
+                **{k: v for k, v in r.to_dict().items() if k != "file"},
+                "file_name": r.file_name if r.payload is not None else None,
+            }
+            for r in results
         ],
     }
 

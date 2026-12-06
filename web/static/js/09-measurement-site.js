@@ -376,8 +376,8 @@ function createSiteFields(root, { onChange } = {}) {
 
   const summaryText = (preview, names) => {
     const head = names.length
-      ? `Map export of the ${plural(names.length, 'ticked recording')}:`
-      : 'Map export of every recording with a site:';
+      ? `Map export of the ${plural(names.length, 'ticked recording')}, one file per address:`
+      : 'Map export of every recording with a site, one file per address:';
     const lines = [head, ''];
     (preview.sites || []).forEach((s) => {
       const where = s.address_label || s.address_id;
@@ -386,6 +386,7 @@ function createSiteFields(root, { onChange } = {}) {
         lines.push(`✗ ${where} (${recs}): not exported. ${s.error}`);
       } else {
         lines.push(`✓ ${where}: ${recs}, ${s.publish ? 'may be shown on the map' : 'private'}`);
+        lines.push(`   ${s.file_name}`);
       }
       (s.warnings || []).forEach((w) => lines.push(`   Note: ${w}`));
     });
@@ -435,7 +436,10 @@ function createSiteFields(root, { onChange } = {}) {
         window.alert(`${text}\n\nNothing to download.`);
         return;
       }
-      if (!window.confirm(`${text}\n\nDownload ${preview.file_name}?`)) return;
+      const what = preview.exportable > 1
+        ? `${preview.file_name} (${preview.exportable} files, one per address)`
+        : preview.file_name;
+      if (!window.confirm(`${text}\n\nDownload ${what}?`)) return;
       btn.textContent = 'Downloading…';
       const d = await fetch('/api/measurements/download', {
         method: 'POST',
