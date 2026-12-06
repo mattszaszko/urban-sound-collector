@@ -860,8 +860,11 @@ async function loadRecordingOverview(name, { loudThreshold } = {}) {
       (data.display_db_offset
         ? formatDisplayCalHint(data.display_db_offset)
         : ''),
+      (data.mounting_correction_db
+        ? `Corrected for the wall: −${Math.abs(Number(data.mounting_correction_db)).toFixed(0)} dB (sensor on the façade)`
+        : ''),
     ].filter(Boolean).join(' · '),
-    data.points_full && !data.display_db_offset ? '' : 'ok'
+    data.points_full && !data.display_db_offset && !data.mounting_correction_db ? '' : 'ok'
   );
 }
 

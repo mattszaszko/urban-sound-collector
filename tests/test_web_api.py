@@ -160,6 +160,34 @@ class WebApiTests(unittest.TestCase):
         self.assertTrue(win["ok"])
         self.assertGreater(len(win["points"]), 0)
 
+    def test_inspect_and_selection_l90_use_the_wall_correction(self) -> None:
+        from core.site import save_site
+
+        c = self._client("viewer")
+        t = "2026-11-30T12:00:10.000Z"
+
+        def levels() -> tuple[dict, list[float]]:
+            ov = c.get(f"/api/recordings/{self.name}/overview").json()
+            win = c.get(f"/api/recordings/{self.name}/overview/series", params={"t": t}).json()
+            return ov, [p["dba"] for p in win["points"]]
+
+        before, before_pts = levels()
+        l90_before = self.recordings._selection_l90_from_overviews([self.rec_dir / self.name], 0.0)
+        self.assertEqual(before["mounting_correction_db"], 0.0)
+        save_site(self.rec_dir / self.name, SITE)  # façade
+        after, after_pts = levels()
+        self.assertEqual(after["mounting_correction_db"], -3.0)
+        self.assertEqual(after["display_db_offset"], 0.0)
+        self.assertEqual(after["summary"]["loudness"]["dba_median"], before["summary"]["loudness"]["dba_median"] - 3.0)
+        self.assertEqual(after_pts, [round(v - 3.0, 1) for v in before_pts])
+        l90_after = self.recordings._selection_l90_from_overviews([self.rec_dir / self.name], 0.0)
+        self.assertAlmostEqual(l90_after, l90_before - 3.0, places=6)
+        # Free-standing: no correction.
+        save_site(self.rec_dir / self.name, {**SITE, "mounting": "free_field"})
+        free, _ = levels()
+        self.assertEqual(free["mounting_correction_db"], 0.0)
+        self.assertEqual(free["summary"]["loudness"]["dba_median"], before["summary"]["loudness"]["dba_median"])
+
     def test_large_overview_builds_in_background(self) -> None:
         c = self._client("viewer")
         with mock.patch.object(self.recordings, "OVERVIEW_BACKGROUND_BYTES", 10):
