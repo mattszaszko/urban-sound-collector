@@ -952,7 +952,7 @@ if (displayOffsetSave) {
     if (!ok || !data || !data.ok) {
       setInlineStatus(
         displayOffsetStatus,
-        (data && (data.message || data.error)) || 'Could not save display offset.',
+        (data && (data.message || data.error)) || 'Could not save the calibration offset.',
         'err'
       );
       return;
@@ -961,7 +961,7 @@ if (displayOffsetSave) {
     syncDisplayCalHint(data.display_db_offset);
     setInlineStatus(
       displayOffsetStatus,
-      `Saved display offset ${formatDisplayCalHint(data.display_db_offset) || '0.0 dB (off)'}.`,
+      `Saved calibration offset ${formatDisplayCalHint(data.display_db_offset) || '0.0 dB (off)'}.`,
       'ok'
     );
   });

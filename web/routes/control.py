@@ -25,6 +25,7 @@ from core.audio_writer import (
 )
 from core.capture_alsa import CaptureDeviceError, check_capture_device_available
 from core.host_identity import hostname
+from core.site import SiteError, save_site, validate_site
 from core.yamnet_preprocess import DEFAULT_GATE_SENSITIVITY_DB
 from web import config
 from web.auth import (  # noqa: E402  (after env setup)
@@ -65,6 +66,7 @@ async def api_start(
     heavy_ml: str = Form(""),
     record_audio: str = Form(""),
     audio_format: str = Form(""),
+    site: str = Form(""),
 ):
     wants_json = _wants_json(request)
     if not is_authenticated(request):
@@ -113,6 +115,20 @@ async def api_start(
             )
         return RedirectResponse("/record?error=no_capture_device", status_code=303)
 
+    # Optional "where is the device?" record, saved next to the new recording.
+    site_record = None
+    if site.strip():
+        try:
+            site_record = validate_site(json.loads(site))
+        except (ValueError, SiteError) as exc:
+            message = str(exc) if isinstance(exc, SiteError) else "Invalid site."
+            if wants_json:
+                return JSONResponse(
+                    {"ok": False, "code": "site_invalid", "error": message},
+                    status_code=400,
+                )
+            return RedirectResponse("/record?error=site_invalid", status_code=303)
+
     config.RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
     config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -159,6 +175,8 @@ async def api_start(
     # Continuous runs until Stop; otherwise GNU timeout wraps the collector.
     full_cmd = cmd if continuous_on else ["timeout", str(duration)] + cmd
 
+    if site_record is not None:
+        save_site(output, site_record)
     subprocess.Popen(
         full_cmd,
         stdout=subprocess.DEVNULL,
@@ -180,6 +198,7 @@ async def api_start(
                 "record_audio": audio_on,
                 "audio_format": fmt if audio_on else None,
                 "startup_discard_s": float(CAPTURE_STARTUP_DISCARD_SECONDS),
+                "site": site_record,
             }
         )
     return RedirectResponse("/record", status_code=303)

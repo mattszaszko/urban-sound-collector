@@ -36,6 +36,15 @@ from core.overview_cache import (
 from core.report.cache import build_report_for_files, report_cache_path
 from core.report.stats import LevelHist
 from core.report.timeutil import resolve_zone, to_local
+from core.site import (
+    common_site,
+    delete_site,
+    load_site,
+    save_site,
+    short_label,
+    site_path,
+    validate_site,
+)
 from web import config
 from web.collector import (
     _active_output_path,
@@ -160,6 +169,9 @@ def _list_recordings() -> list[dict]:
             "wav_name": audio_path.name if has_audio and audio_path else None,
             "wav_size_label": _format_bytes(audio_size) if has_audio else None,
         }
+        site = load_site(p)
+        entry["site"] = site
+        entry["site_label"] = short_label(site)
         recordings.append(entry)
     return recordings
 
@@ -421,6 +433,35 @@ def _selection_l90_from_overviews(paths: list[Path], display_offset: float) -> f
 REPORT_HEARTBEAT_S = 3.0
 
 
+def _report_site_label(paths: list[Path]) -> str | None:
+    """The shared site's address when all recordings have one, else the SITE_LABEL setting."""
+    site = common_site([load_site(p) for p in paths])
+    if site:
+        return site["address_label"]
+    return config.SITE_LABEL or None
+
+
+def set_recording_sites(names: list[str], raw_site: Any) -> dict[str, Any]:
+    """Save one site for several recordings, or remove it when ``raw_site`` is None.
+
+    Validates the site once, then every file name, before writing anything.
+    Raises SiteError for a bad site; returns {"ok": False, ...} for bad file names.
+    """
+    site = validate_site(raw_site) if raw_site is not None else None
+    paths: list[Path] = []
+    for name in names:
+        path = _safe_recordings_path(name) if name.lower().endswith(".jsonl") else None
+        if path is None or not path.is_file():
+            return {"ok": False, "error": "not_found", "message": f"Recording not found: {name}"}
+        paths.append(path)
+    for path in paths:
+        if site is None:
+            delete_site(path)
+        else:
+            save_site(path, site)
+    return {"ok": True, "updated": [p.name for p in paths], "site": site}
+
+
 def _build_report_ndjson(
     files: list[str],
     *,
@@ -511,7 +552,7 @@ def _build_report_ndjson(
                     on_cached=_on_cached,
                     selection_l90_for=_selection_l90_from_overviews,
                     timezone_name=config.SITE_TIMEZONE,
-                    site_label=config.SITE_LABEL or None,
+                    site_label=_report_site_label(paths),
                     min_confidence=min_confidence,
                     min_event_chunks=min_event_chunks,
                     max_gap_chunks=max_gap_chunks,
@@ -677,6 +718,7 @@ def _delete_recording_by_name(filename: str) -> dict[str, str]:
         label_summary_path(path),
         overview_path(path),
         report_cache_path(path),
+        site_path(path),
     ]
     OVERVIEW_STORE.forget(path)
     try:

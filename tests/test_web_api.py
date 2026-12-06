@@ -20,6 +20,15 @@ try:
 except Exception:  # noqa: BLE001
     HAVE_CLIENT = False
 
+SITE = {
+    "address_id": "adr-ae1bdc77a318add4403d0447ab1b901c",
+    "address_label": "Lijnmarkt 20, 3511KH Utrecht",
+    "lat": 52.0915,
+    "lon": 5.1182,
+    "side": "south-west",
+    "floor": 2,
+    "mounting": "facade",
+}
 ADMIN_PW = "admin-test-password"
 VIEWER_PW = "viewer-test-password"
 
@@ -196,9 +205,67 @@ class WebApiTests(unittest.TestCase):
         c.post("/api/recordings/report", json={"files": [self.name]})  # builds .report.json
         self.assertTrue((self.rec_dir / "rec.overview.json").exists())
         self.assertTrue((self.rec_dir / "rec.report.json").exists())
+        c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})  # .site.json
+        self.assertTrue((self.rec_dir / "rec.site.json").exists())
         r = c.post("/api/recordings/delete", data={"filename": self.name}, follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertEqual(list(self.rec_dir.iterdir()), [])
+
+    # ── site ("where was the device?") ───────────────────────────────
+    def test_admin_sets_and_clears_site(self) -> None:
+        second = "rec2.jsonl"
+        _recording(self.rec_dir / second, n=120)
+        c = self._client("admin")
+        r = c.post("/api/recordings/site", json={"files": [self.name, second], "site": SITE})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["updated"], [self.name, second])
+        saved = json.loads((self.rec_dir / "rec2.site.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["address_id"], SITE["address_id"])
+        self.assertIn("Lijnmarkt 20 · SW · 2nd floor", c.get("/data").text)
+        # The report header names the shared site.
+        r = c.post("/api/recordings/report", json={"files": [self.name, second]})
+        last = [json.loads(x) for x in r.text.splitlines() if x.strip()][-1]
+        self.assertIn("Lijnmarkt 20, 3511KH Utrecht", json.dumps(last["report"]))
+        r = c.post("/api/recordings/site", json={"files": [second], "site": None})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse((self.rec_dir / "rec2.site.json").exists())
+        self.assertTrue((self.rec_dir / "rec.site.json").exists())
+
+    def test_site_is_checked_before_writing(self) -> None:
+        c = self._client("admin")
+        r = c.post("/api/recordings/site", json={"files": [self.name], "site": {**SITE, "side": "up"}})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.json()["error"], "site_invalid")
+        r = c.post("/api/recordings/site", json={"files": [self.name, "missing.jsonl"], "site": SITE})
+        self.assertEqual(r.status_code, 404)
+        self.assertFalse((self.rec_dir / "rec.site.json").exists())
+
+    def test_viewer_cannot_set_site(self) -> None:
+        c = self._client("viewer")
+        r = c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse((self.rec_dir / "rec.site.json").exists())
+
+    def test_start_rejects_invalid_site_before_starting(self) -> None:
+        c = self._client("admin")
+        with mock.patch("web.routes.control._find_collector_process", return_value=None),                 mock.patch("web.routes.control.check_capture_device_available"),                 mock.patch("web.routes.control.subprocess.Popen") as popen:
+            r = c.post(
+                "/api/start",
+                data={"site": json.dumps({**SITE, "floor": -2}), "recording_name": "x"},
+                headers={"Accept": "application/json"},
+            )
+            self.assertEqual(r.status_code, 400)
+            self.assertEqual(r.json()["code"], "site_invalid")
+            popen.assert_not_called()
+            r = c.post(
+                "/api/start",
+                data={"site": json.dumps(SITE), "recording_name": "x"},
+                headers={"Accept": "application/json"},
+            )
+            self.assertEqual(r.status_code, 200, r.text)
+            popen.assert_called_once()
+        out = Path(r.json()["output_file"])
+        self.assertTrue(out.with_name(out.stem + ".site.json").exists())
 
 
 if __name__ == "__main__":

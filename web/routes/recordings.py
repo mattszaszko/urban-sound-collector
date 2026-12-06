@@ -22,6 +22,7 @@ from core.recording_overview import (
     DEFAULT_SERIES_WINDOW_S,
     created_at_to_ms,
 )
+from core.site import SiteError
 from web.auth import (  # noqa: E402  (after env setup)
     is_authenticated,
     verify_login,
@@ -37,6 +38,7 @@ from web.recordings import (
     _repair_flac_if_needed,
     _report_error_payload,
     _safe_recordings_path,
+    set_recording_sites,
 )
 
 logger = logging.getLogger("noiserisk.web")
@@ -290,6 +292,39 @@ async def api_recordings_report(request: Request):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/api/recordings/site")
+async def api_recordings_site(request: Request):
+    """Admin-only: set the site ("where was the device?") for one or more recordings.
+
+    Body: {"files": [...], "site": {...}}; "site": null removes it.
+    """
+    denied = _require_admin_json(request)
+    if denied:
+        return denied
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+    if not isinstance(body, dict) or "site" not in body:
+        return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+    files_raw = body.get("files") or []
+    if not isinstance(files_raw, list) or not files_raw or len(files_raw) > 64:
+        return JSONResponse(
+            {"ok": False, "error": "no_files", "message": "Select between 1 and 64 recordings."},
+            status_code=400,
+        )
+    names = [str(n).strip() for n in files_raw if isinstance(n, str) and n.strip()]
+    if len(names) != len(files_raw):
+        return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+    try:
+        result = set_recording_sites(names, body.get("site"))
+    except SiteError as exc:
+        return JSONResponse(
+            {"ok": False, "error": "site_invalid", "message": str(exc)}, status_code=400
+        )
+    return JSONResponse(result, status_code=200 if result.get("ok") else 404)
 
 
 @router.post("/api/recordings/delete")

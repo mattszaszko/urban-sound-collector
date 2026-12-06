@@ -130,7 +130,7 @@ function sortRecordingsTable(key, { toggle = true } = {}) {
   } else {
     recordingsSortKey = key;
     // Newest / largest first feels natural for time and size columns.
-    recordingsSortDir = (key === 'name' || key === 'ml') ? 'asc' : 'desc';
+    recordingsSortDir = (key === 'name' || key === 'ml' || key === 'site') ? 'asc' : 'desc';
   }
   const rows = Array.from(recordingsTbody.querySelectorAll('tr.recording-row'));
   const attr = `data-sort-${key}`;
@@ -138,7 +138,7 @@ function sortRecordingsTable(key, { toggle = true } = {}) {
   rows.sort((a, b) => {
     const rawA = a.getAttribute(attr);
     const rawB = b.getAttribute(attr);
-    if (key === 'name' || key === 'ml') {
+    if (key === 'name' || key === 'ml' || key === 'site') {
       return dir * String(rawA || '').localeCompare(String(rawB || ''), undefined, {
         numeric: true,
         sensitivity: 'base',

@@ -395,7 +395,7 @@ function formatDisplayCalHint(offset) {
   const v = Number(offset);
   if (!Number.isFinite(v) || v === 0) return '';
   const signed = v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1);
-  return `${signed} dB display cal`;
+  return `${signed} dB calibration`;
 }
 
 function syncDisplayCalHint(offset) {
