@@ -246,6 +246,25 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertFalse((self.rec_dir / "rec.site.json").exists())
 
+    def test_admin_exports_measurements(self) -> None:
+        c = self._client("admin")
+        c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})
+        out = Path(self._tmp.name) / "export"
+        r = c.post("/api/measurements/export", json={"out_dir": str(out)})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual((body["written"], body["refused"]), (1, 0))
+        doc = json.loads((out / f"{SITE['address_id']}.measurement.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["format"], "noiserisk.measurement/1")
+        self.assertFalse(doc["site"]["publish"])
+
+    def test_viewer_cannot_export_measurements(self) -> None:
+        c = self._client("viewer")
+        out = Path(self._tmp.name) / "export"
+        r = c.post("/api/measurements/export", json={"out_dir": str(out)})
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse(out.exists())
+
     def test_start_rejects_invalid_site_before_starting(self) -> None:
         c = self._client("admin")
         with mock.patch("web.routes.control._find_collector_process", return_value=None),                 mock.patch("web.routes.control.check_capture_device_available"),                 mock.patch("web.routes.control.subprocess.Popen") as popen:

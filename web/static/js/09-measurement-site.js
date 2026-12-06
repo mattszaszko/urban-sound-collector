@@ -332,3 +332,36 @@ function createSiteFields(root, { onChange } = {}) {
     syncBulk();
   }
 }());
+
+// ── Data page: "Export for map" (one .measurement.json per measured address) ──
+(function initMeasurementExport() {
+  const btn = document.getElementById('measurement-export-btn');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    if (guardViewerAction()) return;
+    const folder = window.prompt(
+      'Folder on this device for the export files (relative to the app folder, or a full path):',
+      'exports/measurements',
+    );
+    if (folder === null) return;
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = 'Exporting…';
+    try {
+      const { ok, data } = await apiFetch('/api/measurements/export', {
+        method: 'POST',
+        body: JSON.stringify({ out_dir: folder }),
+      });
+      if (ok && data && data.ok) {
+        window.alert(`${data.summary}
+
+Folder: ${data.out_dir}`);
+      } else {
+        window.alert((data && (data.message || data.error)) || 'The export failed.');
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  });
+}());

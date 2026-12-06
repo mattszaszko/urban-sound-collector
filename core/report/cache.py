@@ -31,7 +31,7 @@ from core.report.timeutil import DEFAULT_SITE_TIMEZONE, resolve_zone
 from core.report.votes import load_display_theme_map
 
 # Bump when report logic changes in a way that affects cached summaries.
-REPORT_LOGIC_VERSION = 1
+REPORT_LOGIC_VERSION = 2
 SUFFIX = ".report.json"
 HEAD_BYTES = 4096
 
@@ -103,6 +103,41 @@ def save_cached_partial(jsonl_path: Path, key: str, part: ReportPartial, *, sour
             os.unlink(tmp)
 
 
+def load_or_build_partial(
+    path: Path,
+    *,
+    key: str,
+    events_for: Callable[[Path], Iterable[dict]],
+    zone: Any,
+    label_map: dict[str, Any],
+    themes: dict[str, str],
+    display_db_offset: float,
+    growing: bool = False,
+    on_cached: Callable[[Path], None] | None = None,
+) -> ReportPartial:
+    """The recording's cached summary when it is fresh, else read it (and save the summary)."""
+    part = None if growing else load_cached_partial(path, key)
+    if part is not None:
+        if on_cached is not None:
+            on_cached(path)
+        return part
+    size_before = path.stat().st_size
+    part = ReportPartial.from_events(
+        path.name,
+        events_for(path),
+        zone=zone,
+        label_map=label_map,
+        themes=themes,
+        display_db_offset=display_db_offset,
+    )
+    if not growing and path.stat().st_size == size_before:
+        try:
+            save_cached_partial(path, key, part, source_size=size_before)
+        except OSError:
+            pass
+    return part
+
+
 def build_report_for_files(
     files: list[Path],
     *,
@@ -153,29 +188,20 @@ def build_report_for_files(
         label_map=final_map, themes=themes, tz_name=tz_name, display_db_offset=display_db_offset
     )
 
-    parts: list[ReportPartial] = []
-    for path in files:
-        growing = is_growing(path)
-        part = None if growing else load_cached_partial(path, key)
-        if part is not None:
-            if on_cached is not None:
-                on_cached(path)
-        else:
-            size_before = path.stat().st_size
-            part = ReportPartial.from_events(
-                path.name,
-                events_for(path),
-                zone=zone,
-                label_map=final_map,
-                themes=themes,
-                display_db_offset=display_db_offset,
-            )
-            if not growing and path.stat().st_size == size_before:
-                try:
-                    save_cached_partial(path, key, part, source_size=size_before)
-                except OSError:
-                    pass
-        parts.append(part)
+    parts = [
+        load_or_build_partial(
+            path,
+            key=key,
+            events_for=events_for,
+            zone=zone,
+            label_map=final_map,
+            themes=themes,
+            display_db_offset=display_db_offset,
+            growing=is_growing(path),
+            on_cached=on_cached,
+        )
+        for path in files
+    ]
 
     return report_from_partials(
         parts,

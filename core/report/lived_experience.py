@@ -270,6 +270,22 @@ def night_event_stats(nights: dict[Any, Any]) -> dict[str, Any] | None:
     }
 
 
+def lden_from_levels(
+    day: float | None, evening: float | None, night: float | None
+) -> float | None:
+    """24-hour average with +5 dB evening and +10 dB night (None if a level is missing)."""
+    if day is None or evening is None or night is None:
+        return None
+    terms = (
+        (PERIOD_LENGTH_H["day"], day, 0.0),
+        (PERIOD_LENGTH_H["evening"], evening, 5.0),
+        (PERIOD_LENGTH_H["night"], night, 10.0),
+    )
+    total_h = sum(h for h, _, _ in terms)
+    acc = sum(h * (10.0 ** ((level + pen) / 10.0)) for h, level, pen in terms)
+    return round(10.0 * math.log10(acc / total_h), 1)
+
+
 def lden_from_inputs(inp: LivedInputs) -> dict[str, Any]:
     """EU-style Lden from day / evening / night energetic means.
 
@@ -286,22 +302,8 @@ def lden_from_inputs(inp: LivedInputs) -> dict[str, Any]:
     coverage = inp.coverage()
 
     lden: float | None = None
-    if (
-        coverage["day_ok"]
-        and coverage["evening_ok"]
-        and coverage["night_ok"]
-        and day is not None
-        and evening is not None
-        and night is not None
-    ):
-        terms = (
-            (PERIOD_LENGTH_H["day"], day, 0.0),
-            (PERIOD_LENGTH_H["evening"], evening, 5.0),
-            (PERIOD_LENGTH_H["night"], night, 10.0),
-        )
-        total_h = sum(h for h, _, _ in terms)
-        acc = sum(h * (10.0 ** ((level + pen) / 10.0)) for h, level, pen in terms)
-        lden = round(10.0 * math.log10(acc / total_h), 1)
+    if coverage["day_ok"] and coverage["evening_ok"] and coverage["night_ok"]:
+        lden = lden_from_levels(day, evening, night)
 
     return {
         "lden_db": lden,

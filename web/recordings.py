@@ -34,6 +34,7 @@ from core.overview_cache import (
     load_cache as load_overview_cache,
 )
 from core.report.cache import build_report_for_files, report_cache_path
+from core.report.export import export_measurements, summarize
 from core.report.stats import LevelHist
 from core.report.timeutil import resolve_zone, to_local
 from core.site import (
@@ -460,6 +461,43 @@ def set_recording_sites(names: list[str], raw_site: Any) -> dict[str, Any]:
         else:
             save_site(path, site)
     return {"ok": True, "updated": [p.name for p in paths], "site": site}
+
+
+# Default folder for map exports (gitignored); the user can pick another.
+MEASUREMENT_EXPORT_DIR = "exports/measurements"
+
+
+def resolve_export_dir(raw: Any) -> Path:
+    """The export folder: absolute, or relative to the repository. Raises ValueError."""
+    text = str(raw or "").strip() or MEASUREMENT_EXPORT_DIR
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = config.REPO_ROOT / path
+    path = path.resolve()
+    if path.exists() and not path.is_dir():
+        raise ValueError(f"Not a folder: {path}")
+    return path
+
+
+def export_measurement_sites(out_dir: Path, *, address_id: str | None = None) -> dict[str, Any]:
+    """Write ``<address_id>.measurement.json`` per measured site (blocking; use a thread)."""
+    results = export_measurements(
+        config.RECORDINGS_DIR,
+        out_dir,
+        address_id=address_id,
+        default_offset_db=float(config.DISPLAY_DB_OFFSET),
+        timezone_name=config.SITE_TIMEZONE,
+        events_for=_stream_report_events,
+        is_growing=_is_active_recording,
+    )
+    return {
+        "ok": True,
+        "out_dir": str(out_dir),
+        "written": sum(1 for r in results if r.path),
+        "refused": sum(1 for r in results if r.error),
+        "sites": [r.to_dict() for r in results],
+        "summary": summarize(results),
+    }
 
 
 def _build_report_ndjson(

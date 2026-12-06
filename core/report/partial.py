@@ -7,7 +7,8 @@ memory. Instead, each recording is read once, line by line, into a
 - 0.1 dB level histograms + energy sums (percentiles, Leq) overall, daytime, night
 - per clock hour and per calendar hour: levels, gated share, category seconds
 - Lived Experience totals (periods, nights, loud night peaks)
-- category seconds per period (time budget)
+- category seconds per period (time budget) and category energy per period
+  (and per night, for levels of one source such as traffic)
 - one compact record per sound event
 - the loudest spaced moments with their ±45 s level snippet
 
@@ -32,7 +33,7 @@ from core.audio_constants import YAMNET_CHUNK_DURATION_SECONDS
 from core.report.comfort import comfort_from_stats
 from core.report.lived_experience import LivedInputs, lived_from_inputs
 from core.report.macros import label_to_macro
-from core.report.periods import DAYTIME_HOURS, NIGHT_HOURS, period_for_hour
+from core.report.periods import DAYTIME_HOURS, NIGHT_HOURS, night_key, period_for_hour
 from core.report.segment import (
     AcousticChunk,
     AcousticEvent,
@@ -43,7 +44,7 @@ from core.report.stats import LevelHist
 from core.report.timeutil import format_local, format_local_date
 from core.report.votes import MACRO_UNCLASSIFIED
 
-PARTIAL_VERSION = 1
+PARTIAL_VERSION = 2
 QUIET_BACKGROUND = "Quiet background"
 PEAK_CANDIDATES = 800        # enough for an exact greedy pick of 6 spaced peaks
 PEAK_PICKS_PER_FILE = 6
@@ -54,6 +55,11 @@ CHUNK_S = float(YAMNET_CHUNK_DURATION_SECONDS)
 
 def _peak(chunk: AcousticChunk) -> float:
     return float(chunk.lafmax) if chunk.lafmax is not None else float(chunk.dba)
+
+
+def _add_energy(into: dict[str, float], other: dict[str, float]) -> None:
+    for cat, e in other.items():
+        into[cat] = into.get(cat, 0.0) + float(e)
 
 
 class EventLite:
@@ -177,6 +183,10 @@ class ReportPartial:
         self.clock = [HourStats() for _ in range(24)]
         self.hours: dict[str, HourStats] = {}
         self.budget: dict[str, Counter[str]] = {k: Counter() for k in ("total", "day", "evening", "night")}
+        # Summed 10^(dBA/10) of the chunks assigned to each category, per period,
+        # and per night (keyed like ``LivedInputs.nights``) for complete-night levels.
+        self.cat_energy: dict[str, dict[str, float]] = {k: {} for k in ("day", "evening", "night")}
+        self.cat_energy_nights: dict[str, dict[str, float]] = {}
         self.covered: dict[int, set[str]] = {}
         self.events: list[EventLite] = []
         self.picks: list[dict[str, Any]] = []
@@ -235,6 +245,10 @@ class ReportPartial:
                 self.hours[key] = HourStats.from_dict(hs.to_dict())
         for k, counter in other.budget.items():
             self.budget[k].update(counter)
+        for k, energies in other.cat_energy.items():
+            _add_energy(self.cat_energy.setdefault(k, {}), energies)
+        for k, energies in other.cat_energy_nights.items():
+            _add_energy(self.cat_energy_nights.setdefault(k, {}), energies)
         for hour, dates in other.covered.items():
             self.covered.setdefault(hour, set()).update(dates)
         self.events.extend(other.events)
@@ -265,6 +279,8 @@ class ReportPartial:
             "clock": [h.to_dict() for h in self.clock],
             "hours": {k: v.to_dict() for k, v in self.hours.items()},
             "budget": {k: dict(v) for k, v in self.budget.items()},
+            "cat_energy": self.cat_energy,
+            "cat_energy_nights": self.cat_energy_nights,
             "covered": {str(h): sorted(d) for h, d in self.covered.items()},
             "event_fields": list(EventLite.FIELDS),
             "events": [e.to_list() for e in self.events],
@@ -289,6 +305,10 @@ class ReportPartial:
         p.clock = [HourStats.from_dict(h) for h in data["clock"]]
         p.hours = {k: HourStats.from_dict(v) for k, v in data["hours"].items()}
         p.budget = {k: Counter({c: int(n) for c, n in v.items()}) for k, v in data["budget"].items()}
+        p.cat_energy = {k: {c: float(e) for c, e in v.items()} for k, v in data["cat_energy"].items()}
+        p.cat_energy_nights = {
+            k: {c: float(e) for c, e in v.items()} for k, v in data["cat_energy_nights"].items()
+        }
         p.covered = {int(h): set(d) for h, d in data["covered"].items()}
         p.events = [EventLite.from_list(r) for r in data["events"]]
         p.picks = list(data["picks"])
@@ -406,6 +426,13 @@ class _Builder:
         period = period_for_hour(chunk.dt_local.hour)
         part.budget["total"][category] += 1
         part.budget[period][category] += 1
+        energy = 10.0 ** (float(chunk.dba) / 10.0)
+        bucket = part.cat_energy[period]
+        bucket[category] = bucket.get(category, 0.0) + energy
+        nk = night_key(chunk)
+        if nk is not None:
+            per_night = part.cat_energy_nights.setdefault(nk.isoformat(), {})
+            per_night[category] = per_night.get(category, 0.0) + energy
         key = chunk.dt_local.replace(minute=0, second=0, microsecond=0).isoformat()
         part.hours[key].cats[category] += 1
         seq = self._pending_cat.pop(id(chunk), None)
