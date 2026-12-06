@@ -34,7 +34,12 @@ from core.overview_cache import (
     load_cache as load_overview_cache,
 )
 from core.report.cache import build_report_for_files, report_cache_path
-from core.report.export import export_measurements, summarize
+from core.report.export import (
+    SiteExport,
+    build_measurements,
+    measurement_bytes,
+    measurements_zip,
+)
 from core.report.stats import LevelHist
 from core.report.timeutil import resolve_zone, to_local
 from core.site import (
@@ -479,41 +484,116 @@ def set_recording_sites(names: list[str], raw_site: Any) -> dict[str, Any]:
     return {"ok": True, "updated": [p.name for p in paths], "site": site}
 
 
-# Default folder for map exports (gitignored); the user can pick another.
-MEASUREMENT_EXPORT_DIR = "exports/measurements"
+# Heartbeat while a map export is prepared (keeps the Cloudflare tunnel alive).
+MEASUREMENT_HEARTBEAT_S = 3.0
+MAX_EXPORT_FILES = 500
 
 
-def resolve_export_dir(raw: Any) -> Path:
-    """The export folder: absolute, or relative to the repository. Raises ValueError."""
-    text = str(raw or "").strip() or MEASUREMENT_EXPORT_DIR
-    path = Path(text).expanduser()
-    if not path.is_absolute():
-        path = config.REPO_ROOT / path
-    path = path.resolve()
-    if path.exists() and not path.is_dir():
-        raise ValueError(f"Not a folder: {path}")
-    return path
+def measurement_selection(raw: Any) -> list[str] | None:
+    """Recording names from ``{"files": [...]}``: None = all recordings with a site.
+
+    Raises ValueError for a bad list or a name that isn't a recording on disk.
+    """
+    if raw is None or raw == []:
+        return None
+    if not isinstance(raw, list) or len(raw) > MAX_EXPORT_FILES:
+        raise ValueError(f"Select at most {MAX_EXPORT_FILES} recordings.")
+    names: list[str] = []
+    for name in raw:
+        path = (
+            _safe_recordings_path(name)
+            if isinstance(name, str) and name.lower().endswith(".jsonl")
+            else None
+        )
+        if path is None or not path.is_file():
+            raise ValueError(f"Recording not found: {name}")
+        names.append(path.name)
+    return names
 
 
-def export_measurement_sites(out_dir: Path, *, address_id: str | None = None) -> dict[str, Any]:
-    """Write ``<address_id>.measurement.json`` per measured site (blocking; use a thread)."""
-    results = export_measurements(
+def build_measurement_sites(names: list[str] | None) -> list[SiteExport]:
+    """Measurement documents per site, in memory (blocking; run in a thread)."""
+    return build_measurements(
         config.RECORDINGS_DIR,
-        out_dir,
-        address_id=address_id,
+        only=names,
         default_offset_db=float(config.DISPLAY_DB_OFFSET),
         timezone_name=config.SITE_TIMEZONE,
         events_for=_stream_report_events,
         is_growing=_is_active_recording,
     )
+
+
+def measurement_preview_payload(results: list[SiteExport]) -> dict[str, Any]:
+    """What the download will hold: sites, their recordings, refusals with reasons."""
+    ok = [r for r in results if r.payload is not None]
+    if len(ok) == 1:
+        file_name = ok[0].file_name
+    elif ok:
+        file_name = measurement_zip_name()
+    else:
+        file_name = None
     return {
         "ok": True,
-        "out_dir": str(out_dir),
-        "written": sum(1 for r in results if r.path),
+        "exportable": len(ok),
         "refused": sum(1 for r in results if r.error),
-        "sites": [r.to_dict() for r in results],
-        "summary": summarize(results),
+        "file_name": file_name,
+        "sites": [
+            {k: v for k, v in r.to_dict().items() if k != "file"} for r in results
+        ],
     }
+
+
+def measurement_zip_name() -> str:
+    zone, _, _ = resolve_zone(config.SITE_TIMEZONE)
+    return f"measurements-{datetime.now(zone).strftime('%Y-%m-%d')}.zip"
+
+
+def measurement_preview_ndjson(names: list[str] | None) -> Iterator[str]:
+    """Build (and cache) the selected sites' summaries with progress lines, then the preview.
+
+    The first build of a long recording can take minutes on a Pi; the progress
+    lines keep the tunnel open, and the download afterwards reads the caches.
+    """
+
+    def _line(obj: dict) -> str:
+        return json.dumps(obj, ensure_ascii=False) + "\n"
+
+    result: dict[str, Any] = {}
+
+    def _work() -> None:
+        try:
+            result["sites"] = build_measurement_sites(names)
+        except Exception as exc:  # noqa: BLE001
+            result["error"] = exc
+
+    worker = threading.Thread(target=_work, name="measurement-export", daemon=True)
+    started = time.monotonic()
+    worker.start()
+    yield _line({"stage": "start", "ok": True, "message": "Preparing the export…"})
+    while True:
+        worker.join(timeout=MEASUREMENT_HEARTBEAT_S)
+        if not worker.is_alive():
+            break
+        elapsed = int(time.monotonic() - started)
+        yield _line({"stage": "working", "ok": True, "message": f"Preparing the export… {elapsed} s"})
+    if "error" in result:
+        logger.warning("Measurement export failed: %s", result["error"])
+        yield _line(
+            _report_error_payload(code="export_failed", message=f"The export failed: {result['error']}")
+        )
+        return
+    yield _line({"stage": "done", **measurement_preview_payload(result["sites"])})
+
+
+def measurement_download(names: list[str] | None) -> tuple[bytes, str, str] | dict[str, Any]:
+    """The download (bytes, file name, media type), or the preview when nothing can be exported."""
+    results = build_measurement_sites(names)
+    ok = [r for r in results if r.payload is not None]
+    if not ok:
+        return measurement_preview_payload(results)
+    if len(ok) == 1:
+        return measurement_bytes(ok[0].payload or {}), ok[0].file_name, "application/json"
+    return measurements_zip(ok), measurement_zip_name(), "application/zip"
 
 
 def _build_report_ndjson(

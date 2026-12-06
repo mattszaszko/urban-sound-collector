@@ -343,32 +343,123 @@ function createSiteFields(root, { onChange } = {}) {
   }
 }());
 
-// ── Data page: "Export for map" (one .measurement.json per measured address) ──
+// ── Data page: "Export for map": download one .measurement.json per measured address ──
 (function initMeasurementExport() {
   const btn = document.getElementById('measurement-export-btn');
   if (!btn) return;
+  const label = btn.textContent;
+
+  // Read an NDJSON stream; call onLine for each object; return the last one.
+  const readNdjson = async (response, onLine) => {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let last = null;
+    for (;;) {
+      const { value, done } = await reader.read();
+      buf += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const text of lines) {
+        if (!text.trim()) continue;
+        try { last = JSON.parse(text); onLine(last); } catch { /* partial line */ }
+      }
+      if (done) break;
+    }
+    if (buf.trim()) {
+      try { last = JSON.parse(buf); onLine(last); } catch { /* ignore */ }
+    }
+    return last;
+  };
+
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  const summaryText = (preview, names) => {
+    const head = names.length
+      ? `Map export of the ${plural(names.length, 'ticked recording')}:`
+      : 'Map export of every recording with a site:';
+    const lines = [head, ''];
+    (preview.sites || []).forEach((s) => {
+      const where = s.address_label || s.address_id;
+      const recs = plural((s.recordings || []).length, 'recording');
+      if (s.error) {
+        lines.push(`✗ ${where} (${recs}): not exported. ${s.error}`);
+      } else {
+        lines.push(`✓ ${where}: ${recs}, ${s.publish ? 'may be shown on the map' : 'private'}`);
+      }
+      (s.warnings || []).forEach((w) => lines.push(`   Note: ${w}`));
+    });
+    return lines.join('\n');
+  };
+
+  const fileNameFrom = (response, fallback) => {
+    const cd = response.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename="([^"]+)"/);
+    return m ? m[1] : fallback;
+  };
+
   btn.addEventListener('click', async () => {
     if (guardViewerAction()) return;
-    const folder = window.prompt(
-      'Folder on this device for the export files (relative to the app folder, or a full path):',
-      'exports/measurements',
-    );
-    if (folder === null) return;
+    const names = selectedRecordingNames();
+    const body = JSON.stringify({ files: names });
     btn.disabled = true;
-    const label = btn.textContent;
-    btn.textContent = 'Exporting…';
+    btn.textContent = 'Preparing…';
     try {
-      const { ok, data } = await apiFetch('/api/measurements/export', {
+      const r = await fetch('/api/measurements/preview', {
         method: 'POST',
-        body: JSON.stringify({ out_dir: folder }),
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body,
       });
-      if (ok && data && data.ok) {
-        window.alert(`${data.summary}
-
-Folder: ${data.out_dir}`);
-      } else {
-        window.alert((data && (data.message || data.error)) || 'The export failed.');
+      if (!r.ok) {
+        let msg = 'The export failed.';
+        try { const d = await r.json(); msg = d.message || d.error || msg; } catch { /* non-JSON */ }
+        window.alert(msg);
+        return;
       }
+      const preview = await readNdjson(r, (line) => {
+        if (line && line.stage === 'working') btn.textContent = 'Preparing…';
+      });
+      if (!preview || preview.stage !== 'done' || !preview.ok) {
+        window.alert((preview && (preview.error || preview.message)) || 'The export failed.');
+        return;
+      }
+      if (!(preview.sites || []).length) {
+        window.alert(names.length
+          ? 'None of the ticked recordings has a site. Set the site first.'
+          : 'No recording has a site yet. Set the site first.');
+        return;
+      }
+      const text = summaryText(preview, names);
+      if (!preview.exportable) {
+        window.alert(`${text}\n\nNothing to download.`);
+        return;
+      }
+      if (!window.confirm(`${text}\n\nDownload ${preview.file_name}?`)) return;
+      btn.textContent = 'Downloading…';
+      const d = await fetch('/api/measurements/download', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      if (!d.ok) {
+        let msg = 'The download failed.';
+        try { const j = await d.json(); msg = j.message || j.error || msg; } catch { /* non-JSON */ }
+        window.alert(msg);
+        return;
+      }
+      const blob = await d.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileNameFrom(d, preview.file_name || 'measurements.zip');
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) {
+      window.alert(`The export failed: ${err}`);
     } finally {
       btn.disabled = false;
       btn.textContent = label;

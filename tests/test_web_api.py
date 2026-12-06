@@ -278,25 +278,103 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertFalse((self.rec_dir / "rec.site.json").exists())
 
-    def test_admin_exports_measurements(self) -> None:
+    # ── map export (download) ────────────────────────────────────────
+    def _preview(self, c: TestClient, files: list[str] | None = None) -> dict:
+        r = c.post("/api/measurements/preview", json={"files": files or []})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.headers["cache-control"], "no-store")
+        lines = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+        self.assertEqual(lines[0]["stage"], "start")
+        return lines[-1]
+
+    def test_admin_downloads_one_site_as_json(self) -> None:
         c = self._client("admin")
         c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})
-        out = Path(self._tmp.name) / "export"
-        r = c.post("/api/measurements/export", json={"out_dir": str(out)})
+        preview = self._preview(c)
+        self.assertEqual(preview["stage"], "done")
+        self.assertEqual((preview["exportable"], preview["refused"]), (1, 0))
+        file_name = f"{SITE['address_id']}.measurement.json"
+        self.assertEqual(preview["file_name"], file_name)
+        self.assertEqual(preview["sites"][0]["address_label"], SITE["address_label"])
+        self.assertEqual(preview["sites"][0]["recordings"], [self.name])
+        r = c.post("/api/measurements/download", json={})
         self.assertEqual(r.status_code, 200, r.text)
-        body = r.json()
-        self.assertEqual((body["written"], body["refused"]), (1, 0))
-        doc = json.loads((out / f"{SITE['address_id']}.measurement.json").read_text(encoding="utf-8"))
+        self.assertEqual(r.headers["cache-control"], "no-store")
+        self.assertEqual(r.headers["content-disposition"], f'attachment; filename="{file_name}"')
+        doc = r.json()
         self.assertEqual(doc["format"], "noiserisk.measurement/1")
         self.assertEqual(doc["device"]["mounting_correction_db"], -3.0)
         self.assertFalse(doc["site"]["publish"])
+        # Built in memory: nothing written next to the recordings.
+        self.assertEqual(list(self.rec_dir.glob("*.measurement.json")), [])
 
-    def test_viewer_cannot_export_measurements(self) -> None:
-        c = self._client("viewer")
-        out = Path(self._tmp.name) / "export"
-        r = c.post("/api/measurements/export", json={"out_dir": str(out)})
-        self.assertEqual(r.status_code, 403)
-        self.assertFalse(out.exists())
+    def test_several_sites_download_as_one_zip(self) -> None:
+        import io
+        import zipfile
+
+        _recording(self.rec_dir / "rec2.jsonl", n=120)
+        c = self._client("admin")
+        c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})
+        c.post("/api/recordings/site", json={"files": ["rec2.jsonl"], "site": {**SITE, "address_id": "adr-two"}})
+        preview = self._preview(c)
+        self.assertEqual(preview["exportable"], 2)
+        self.assertRegex(preview["file_name"], r"^measurements-\d{4}-\d{2}-\d{2}\.zip$")
+        r = c.post("/api/measurements/download", json={})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["content-type"], "application/zip")
+        self.assertIn(preview["file_name"], r.headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+            self.assertEqual(
+                sorted(zf.namelist()),
+                sorted(["adr-two.measurement.json", f"{SITE['address_id']}.measurement.json"]),
+            )
+            doc = json.loads(zf.read("adr-two.measurement.json"))
+            self.assertEqual(doc["site"]["address_id"], "adr-two")
+
+    def test_ticked_recordings_only_and_refusals(self) -> None:
+        _recording(self.rec_dir / "rec2.jsonl", n=120)
+        c = self._client("admin")
+        c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})
+        c.post("/api/recordings/site", json={"files": ["rec2.jsonl"], "site": {**SITE, "floor": 5}})
+        # Both: the site is refused because the floors differ; nothing to download.
+        preview = self._preview(c)
+        self.assertEqual(preview["exportable"], 0)
+        self.assertIsNone(preview["file_name"])
+        self.assertIn("floor", preview["sites"][0]["error"])
+        r = c.post("/api/measurements/download", json={})
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("floor", r.json()["sites"][0]["error"])
+        # Leave the odd recording out: exported from the ticked one only.
+        preview = self._preview(c, [self.name])
+        self.assertEqual(preview["exportable"], 1)
+        self.assertEqual(preview["sites"][0]["recordings"], [self.name])
+        r = c.post("/api/measurements/download", json={"files": [self.name]})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["period"]["recordings"], 1)
+
+    def test_site_without_mounting_is_refused(self) -> None:
+        c = self._client("admin")
+        c.post("/api/recordings/site", json={"files": [self.name], "site": {**SITE, "mounting": None}})
+        preview = self._preview(c)
+        self.assertIn("set where the sensor was mounted", preview["sites"][0]["error"])
+        self.assertEqual(c.post("/api/measurements/download", json={}).status_code, 422)
+
+    def test_bad_selection_is_refused(self) -> None:
+        c = self._client("admin")
+        for files in (["missing.jsonl"], ["../etc/passwd"], [3]):
+            with self.subTest(files=files):
+                self.assertEqual(c.post("/api/measurements/preview", json={"files": files}).status_code, 400)
+                self.assertEqual(c.post("/api/measurements/download", json={"files": files}).status_code, 400)
+
+    def test_viewer_and_anonymous_cannot_export_measurements(self) -> None:
+        self._client("admin").post("/api/recordings/site", json={"files": [self.name], "site": SITE})
+        for role, status in (("viewer", 403), (None, 401)):
+            c = self._client(role)
+            for url in ("/api/measurements/preview", "/api/measurements/download"):
+                with self.subTest(role=role, url=url):
+                    r = c.post(url, json={})
+                    self.assertEqual(r.status_code, status)
+                    self.assertNotIn(SITE["address_label"], r.text)
 
     def test_start_rejects_invalid_site_before_starting(self) -> None:
         c = self._client("admin")

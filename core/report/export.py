@@ -21,10 +21,12 @@ device (the calibration offset is per device).
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import tempfile
+import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -79,10 +81,17 @@ class SiteExport:
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
     publish: bool = False
+    address_label: str | None = None
+    payload: dict[str, Any] | None = None  # the measurement document, when not refused
+
+    @property
+    def file_name(self) -> str:
+        return f"{self.address_id}{SUFFIX}"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "address_id": self.address_id,
+            "address_label": self.address_label,
             "recordings": self.recordings,
             "file": str(self.path) if self.path else None,
             "error": self.error,
@@ -303,11 +312,11 @@ def _write_json(target: Path, payload: dict[str, Any]) -> None:
 
 
 # ── running an export ──────────────────────────────────────────────────
-def export_measurements(
+def build_measurements(
     recordings_dir: Path,
-    out_dir: Path,
     *,
     address_id: str | None = None,
+    only: Iterable[str] | None = None,
     default_offset_db: float = 0.0,
     device_offsets: dict[str, float] | None = None,
     timezone_name: str | None = None,
@@ -316,15 +325,21 @@ def export_measurements(
     is_growing: Callable[[Path], bool] = lambda p: False,
     exported_at: datetime | None = None,
 ) -> list[SiteExport]:
-    """Write ``<address_id>.measurement.json`` for every site (or one) into ``out_dir``.
+    """The measurement document of every site (or one), in memory (``SiteExport.payload``).
 
-    Levels use the report settings defaults and each device's calibration offset
+    ``only`` limits the export to these recording file names (merged per
+    ``address_id`` as usual), e.g. to leave out a test recording. Levels use the
+    report settings defaults and each device's calibration offset
     (``device_offsets[device_id]``, else ``default_offset_db``). Summaries are
     read from / saved to the per-recording report cache.
     """
     groups = sites_by_address(Path(recordings_dir))
     if address_id is not None:
         groups = {k: v for k, v in groups.items() if k == address_id}
+    if only is not None:
+        keep = set(only)
+        groups = {k: [e for e in v if e[0].name in keep] for k, v in groups.items()}
+        groups = {k: v for k, v in groups.items() if v}
     zone, tz_name, _ = resolve_zone(timezone_name or DEFAULT_SITE_TIMEZONE)
     label_map = report_label_map(label_map_path=label_map_path)
     final_map, _ = apply_report_segmentation_overrides(label_map)
@@ -334,7 +349,11 @@ def export_measurements(
     results: list[SiteExport] = []
     for aid in sorted(groups):
         entries = groups[aid]
-        res = SiteExport(address_id=aid, recordings=[p.name for p, _ in entries])
+        res = SiteExport(
+            address_id=aid,
+            recordings=[p.name for p, _ in entries],
+            address_label=entries[0][1].get("address_label"),
+        )
         results.append(res)
         site, error, warnings = check_site_records(entries)
         res.warnings.extend(warnings)
@@ -388,7 +407,7 @@ def export_measurements(
         if any(is_growing(p) for p, _ in entries):
             res.warnings.append("A recording is still running; exported what was recorded so far.")
 
-        payload = measurement_payload(
+        res.payload = measurement_payload(
             part,
             site=site,
             device_id=device_id,
@@ -397,10 +416,36 @@ def export_measurements(
             tz_name=tz_name,
             exported_at=exported_at,
         )
-        target = Path(out_dir) / f"{aid}{SUFFIX}"
-        _write_json(target, payload)
-        res.path = target
     return results
+
+
+def export_measurements(recordings_dir: Path, out_dir: Path, **kwargs: Any) -> list[SiteExport]:
+    """Write ``<address_id>.measurement.json`` for every site (or one) into ``out_dir``.
+
+    Takes the same options as ``build_measurements``.
+    """
+    results = build_measurements(recordings_dir, **kwargs)
+    for res in results:
+        if res.payload is not None:
+            target = Path(out_dir) / res.file_name
+            _write_json(target, res.payload)
+            res.path = target
+    return results
+
+
+def measurement_bytes(payload: dict[str, Any]) -> bytes:
+    """A measurement document as the file's bytes (same format as written files)."""
+    return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def measurements_zip(results: list[SiteExport]) -> bytes:
+    """One zip (in memory) with a ``<address_id>.measurement.json`` per exported site."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for res in results:
+            if res.payload is not None:
+                zf.writestr(res.file_name, measurement_bytes(res.payload))
+    return buf.getvalue()
 
 
 def summarize(results: list[SiteExport]) -> str:

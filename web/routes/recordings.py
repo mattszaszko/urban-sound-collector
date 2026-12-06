@@ -12,6 +12,7 @@ from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
     RedirectResponse,
+    Response,
     StreamingResponse,
 )
 from starlette.concurrency import run_in_threadpool
@@ -38,8 +39,9 @@ from web.recordings import (
     _repair_flac_if_needed,
     _report_error_payload,
     _safe_recordings_path,
-    export_measurement_sites,
-    resolve_export_dir,
+    measurement_download,
+    measurement_preview_ndjson,
+    measurement_selection,
     set_recording_sites,
 )
 
@@ -329,38 +331,70 @@ async def api_recordings_site(request: Request):
     return JSONResponse(result, status_code=200 if result.get("ok") else 404)
 
 
-@router.post("/api/measurements/export")
-async def api_measurements_export(request: Request):
-    """Admin-only: write one ``<address_id>.measurement.json`` per measured site.
+# Map export files hold exact addresses: admin only, never cached, always a download.
+_NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
-    Body: {"out_dir": "..."} (absolute, or relative to the repository; default
-    exports/measurements) and optionally {"address_id": "..."} for one site.
-    """
-    denied = _require_admin_json(request)
-    if denied:
-        return denied
+
+async def _measurement_names(request: Request) -> list[str] | None | JSONResponse:
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
         body = {}
     if not isinstance(body, dict):
-        return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+        return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400, headers=_NO_STORE)
     try:
-        out_dir = resolve_export_dir(body.get("out_dir"))
-    except (ValueError, OSError) as exc:
-        return JSONResponse({"ok": False, "error": "bad_folder", "message": str(exc)}, status_code=400)
-    address_id = body.get("address_id")
-    if address_id is not None and not isinstance(address_id, str):
-        return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
-    try:
-        result = await run_in_threadpool(export_measurement_sites, out_dir, address_id=address_id)
-    except OSError as exc:
-        logger.warning("Measurement export failed: %s", exc)
+        return measurement_selection(body.get("files"))
+    except ValueError as exc:
         return JSONResponse(
-            {"ok": False, "error": "io_error", "message": f"Could not write the export: {exc}"},
-            status_code=500,
+            {"ok": False, "error": "bad_selection", "message": str(exc)}, status_code=400, headers=_NO_STORE
         )
-    return JSONResponse(result)
+
+
+@router.post("/api/measurements/preview")
+async def api_measurements_preview(request: Request):
+    """Admin-only: which sites the map export holds, and which are refused and why.
+
+    Body: {"files": [...]} for the ticked recordings, or {} for every recording
+    with a site. Streams NDJSON progress lines (the summaries are built and
+    cached here), then {"stage": "done", "sites": [...], ...}.
+    """
+    denied = _require_admin_json(request)
+    if denied:
+        return denied
+    names = await _measurement_names(request)
+    if isinstance(names, JSONResponse):
+        return names
+    return StreamingResponse(
+        measurement_preview_ndjson(names),
+        media_type="application/x-ndjson",
+        headers={**_NO_STORE, "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/api/measurements/download")
+async def api_measurements_download(request: Request):
+    """Admin-only: the map export as a download, built in memory (nothing is written).
+
+    One site: ``<address_id>.measurement.json``; several: ``measurements-<date>.zip``.
+    When every site is refused: 422 with the preview (reasons).
+    """
+    denied = _require_admin_json(request)
+    if denied:
+        return denied
+    names = await _measurement_names(request)
+    if isinstance(names, JSONResponse):
+        return names
+    result = await run_in_threadpool(measurement_download, names)
+    if isinstance(result, dict):
+        return JSONResponse(
+            {**result, "ok": False, "error": "nothing_to_export"}, status_code=422, headers=_NO_STORE
+        )
+    data, file_name, media_type = result
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={**_NO_STORE, "Content-Disposition": f'attachment; filename="{file_name}"'},
+    )
 
 
 @router.post("/api/recordings/delete")
