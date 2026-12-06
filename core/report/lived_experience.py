@@ -66,7 +66,11 @@ NIGHT_EVENT_OPEN_DB = NIGHT_EVENT_INDOOR_DB + ATTEN_OPEN_DB      # 60 outdoors
 NIGHT_EVENT_CLOSED_DB = NIGHT_EVENT_INDOOR_DB + ATTEN_CLOSED_DB  # 75 outdoors
 NIGHT_EVENTS_GUIDELINE_MIN = 10
 NIGHT_EVENTS_GUIDELINE_MAX = 15
-# Peaks closer together than this are one event (e.g. one passing truck).
+# One loud moment lasts this long from its first peak (e.g. one passing truck).
+# A peak later than that starts a new moment, so a long loud stretch counts as
+# one moment per 30 s instead of one in total. Measured from the moment's start,
+# not its last peak: peaks above 75 dB are also above 60 dB, and counted this way
+# the closed-window count can never exceed the open-window count.
 NIGHT_EVENT_MIN_GAP_S = 30.0
 
 
@@ -88,13 +92,13 @@ def count_peak_events(
 ) -> int:
     """Count separate moments where the peak level reaches ``threshold_db``."""
     events = 0
-    last_hit = None
+    moment_start = None
     for c in sorted(chunks, key=lambda c: c.dt_utc):
         if _peak_level(c) < threshold_db:
             continue
-        if last_hit is None or (c.dt_utc - last_hit).total_seconds() > min_gap_s:
+        if moment_start is None or (c.dt_utc - moment_start).total_seconds() > min_gap_s:
             events += 1
-        last_hit = c.dt_utc
+            moment_start = c.dt_utc
     return events
 
 
@@ -117,14 +121,15 @@ class NightStats:
         self.energy += 10.0 ** (float(dba) / 10.0)
         if self.peak is None or peak > self.peak:
             self.peak = peak
+        # _last_open / _last_closed: when the current loud moment started.
         if peak >= NIGHT_EVENT_OPEN_DB:
             if self._last_open is None or t - self._last_open > NIGHT_EVENT_MIN_GAP_S:
                 self.open_events += 1
-            self._last_open = t
+                self._last_open = t
         if peak >= NIGHT_EVENT_CLOSED_DB:
             if self._last_closed is None or t - self._last_closed > NIGHT_EVENT_MIN_GAP_S:
                 self.closed_events += 1
-            self._last_closed = t
+                self._last_closed = t
 
     def merge(self, other: "NightStats") -> None:
         # Recordings of one night are counted separately and added up.
