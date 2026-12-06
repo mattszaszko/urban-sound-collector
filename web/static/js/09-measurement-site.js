@@ -59,6 +59,7 @@ function createSiteFields(root, { onChange } = {}) {
   const side = q('[data-site-side]');
   const floor = q('[data-site-floor]');
   const mounting = q('[data-site-mounting]');
+  const mountingNote = q('[data-site-mounting-note]');
   const text = q('[data-site-note]');
   const publish = q('[data-site-publish]');
   const defaultNote = note ? note.textContent : '';
@@ -161,6 +162,7 @@ function createSiteFields(root, { onChange } = {}) {
     }
   });
   address.addEventListener('blur', () => setTimeout(closeList, 150));
+  mounting.addEventListener('change', () => { if (mountingNote) mountingNote.hidden = true; });
   [side, floor, mounting, text, publish].forEach((el) => {
     el.addEventListener('input', changed);
     el.addEventListener('change', changed);
@@ -191,6 +193,14 @@ function createSiteFields(root, { onChange } = {}) {
       side.value = (site && site.side) || '';
       floor.value = site && site.floor !== null && site.floor !== undefined ? String(site.floor) : '';
       mounting.value = (site && site.mounting) || '';
+      if (mountingNote) {
+        // Old records said "behind an open window" or "indoors": those options are gone.
+        const removed = site && site.mounting_removed;
+        mountingNote.textContent = removed
+          ? `This site said "${removed}", which is no longer an option. Pick on the façade or free-standing.`
+          : '';
+        mountingNote.hidden = !removed;
+      }
       text.value = (site && site.note) || '';
       publish.checked = !!(site && site.publish);
       setNote('');

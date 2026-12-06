@@ -226,6 +226,10 @@ class WebApiTests(unittest.TestCase):
         r = c.post("/api/recordings/report", json={"files": [self.name, second]})
         last = [json.loads(x) for x in r.text.splitlines() if x.strip()][-1]
         self.assertIn("Lijnmarkt 20, 3511KH Utrecht", json.dumps(last["report"]))
+        # Façade site: −3 dB wall correction on both recordings, stated in the report.
+        self.assertEqual(
+            last["report"]["meta"]["mounting_correction"], {"db": -3.0, "recordings": 2, "total": 2}
+        )
         r = c.post("/api/recordings/site", json={"files": [second], "site": None})
         self.assertEqual(r.status_code, 200)
         self.assertFalse((self.rec_dir / "rec2.site.json").exists())
@@ -256,6 +260,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual((body["written"], body["refused"]), (1, 0))
         doc = json.loads((out / f"{SITE['address_id']}.measurement.json").read_text(encoding="utf-8"))
         self.assertEqual(doc["format"], "noiserisk.measurement/1")
+        self.assertEqual(doc["device"]["mounting_correction_db"], -3.0)
         self.assertFalse(doc["site"]["publish"])
 
     def test_viewer_cannot_export_measurements(self) -> None:

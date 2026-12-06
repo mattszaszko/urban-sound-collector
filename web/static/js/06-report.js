@@ -1769,6 +1769,9 @@ function reportMetaIcon(kind) {
   if (kind === 'recordings') {
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h11v12H8z"/><path d="M5 9h3v9H5z"/><path d="M11 10h5"/><path d="M11 14h5"/></svg>`;
   }
+  if (kind === 'wall') {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16"/><path d="M5 8h4"/><path d="M5 12h6"/><path d="M5 16h4"/><path d="M14 9l4 3-4 3"/></svg>`;
+  }
   if (kind === 'duration') {
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/></svg>`;
   }
@@ -1800,6 +1803,15 @@ function renderReportMeta(zoneA, meta) {
     items.push({
       kind: 'events',
       html: `<strong>${eventCount}</strong> acoustic event${eventCount === 1 ? '' : 's'}`,
+    });
+  }
+  const wall = meta && meta.mounting_correction;
+  if (wall && wall.recordings > 0) {
+    const db = Math.abs(Number(wall.db) || 3).toLocaleString();
+    const part = wall.recordings < wall.total ? ` on ${wall.recordings} of ${wall.total} recordings` : '';
+    items.push({
+      kind: 'wall',
+      html: `Corrected for the wall: <strong>−${escapeHtml(db)} dB</strong>${part} (sensor on the façade)`,
     });
   }
   if (!items.length) {

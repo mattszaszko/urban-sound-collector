@@ -51,6 +51,7 @@ def settings_fingerprint(
     themes: dict[str, str],
     tz_name: str,
     display_db_offset: float,
+    wall_db: float = 0.0,
 ) -> str:
     blob = json.dumps(
         {
@@ -60,6 +61,7 @@ def settings_fingerprint(
             "themes": themes,
             "tz": tz_name,
             "offset": round(float(display_db_offset or 0.0), 3),
+            "wall": round(float(wall_db or 0.0), 3),
         },
         sort_keys=True,
         default=str,
@@ -157,6 +159,7 @@ def build_report_for_files(
     rolling_offset_db: float | None = None,
     split_dip_db: float | None = None,
     display_db_offset: float = 0.0,
+    mounting_correction_for: Callable[[Path], float] | None = None,
 ) -> dict[str, Any]:
     """Like ``build_dashboard_report``, but reads each recording only when its
     cached summary is missing or stale (and saves the new one).
@@ -165,6 +168,8 @@ def build_report_for_files(
     them with progress and cancellation). ``selection_l90_for(paths, offset)``
     supplies the selection's L90 for the "selection L90 + offset" mode, e.g.
     from the Inspect overview caches, so files aren't read just for that.
+    ``mounting_correction_for(path)`` gives each recording's wall correction
+    (−3 dB on the façade), added to every reading like the calibration offset.
     """
     zone, tz_name, tz_warning = resolve_zone(timezone_name or DEFAULT_SITE_TIMEZONE)
     label_map = report_label_map(label_map_path=label_map_path, min_confidence=min_confidence)
@@ -184,26 +189,32 @@ def build_report_for_files(
         split_dip_db=split_dip_db,
         selection_l90_db=selection_l90_db,
     )
-    key = settings_fingerprint(
-        label_map=final_map, themes=themes, tz_name=tz_name, display_db_offset=display_db_offset
-    )
-
+    walls = {
+        path: float(mounting_correction_for(path)) if mounting_correction_for else 0.0
+        for path in files
+    }
     parts = [
         load_or_build_partial(
             path,
-            key=key,
+            key=settings_fingerprint(
+                label_map=final_map,
+                themes=themes,
+                tz_name=tz_name,
+                display_db_offset=display_db_offset,
+                wall_db=walls[path],
+            ),
             events_for=events_for,
             zone=zone,
             label_map=final_map,
             themes=themes,
-            display_db_offset=display_db_offset,
+            display_db_offset=float(display_db_offset or 0.0) + walls[path],
             growing=is_growing(path),
             on_cached=on_cached,
         )
         for path in files
     ]
 
-    return report_from_partials(
+    payload = report_from_partials(
         parts,
         label_map=final_map,
         tz_name=tz_name,
@@ -212,3 +223,12 @@ def build_report_for_files(
         seg_meta=seg_meta,
         display_db_offset=display_db_offset,
     )
+    corrected = [w for w in walls.values() if w]
+    if corrected and isinstance(payload.get("meta"), dict):
+        # "Corrected for the wall" line in the report header.
+        payload["meta"]["mounting_correction"] = {
+            "db": corrected[0],
+            "recordings": len(corrected),
+            "total": len(files),
+        }
+    return payload

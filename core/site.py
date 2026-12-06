@@ -27,9 +27,16 @@ SIDES = (
 MOUNTINGS = {
     "facade": "On the façade",
     "free_field": "Free-standing (balcony, garden)",
+}
+# Removed 2026-12-06: old records with these read as "mounting not set".
+REMOVED_MOUNTINGS = {
     "window": "Behind an open window",
     "indoor": "Indoors",
 }
+# A sensor on the façade also hears the sound reflected by the wall, about 3 dB
+# more than the sound arriving at the façade (ISO 1996-2). Facade recordings
+# have this taken off every reading, like the calibration offset.
+WALL_CORRECTION_DB = -3.0
 SIDE_SHORT = {
     "north": "N", "north-east": "NE", "east": "E", "south-east": "SE",
     "south": "S", "south-west": "SW", "west": "W", "north-west": "NW",
@@ -122,11 +129,23 @@ def load_site(jsonl_path: Path) -> dict[str, Any] | None:
     path = site_path(jsonl_path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        site = validate_site(data)
+        removed = data.get("mounting") if isinstance(data, dict) else None
+        removed = removed if removed in REMOVED_MOUNTINGS else None
+        site = validate_site({**data, "mounting": None} if removed else data)
     except (OSError, ValueError):
         return None
     site["updated_at"] = data.get("updated_at") if isinstance(data.get("updated_at"), str) else None
+    if removed:
+        # Shown in the site dialog so the user picks façade or free-standing.
+        site["mounting_removed"] = REMOVED_MOUNTINGS[removed]
     return site
+
+
+def mounting_correction_db(site: dict[str, Any] | None) -> float:
+    """Wall correction for a recording: −3 dB on the façade, else 0."""
+    if site and site.get("mounting") == "facade":
+        return WALL_CORRECTION_DB
+    return 0.0
 
 
 def save_site(jsonl_path: Path, raw: Any) -> dict[str, Any]:

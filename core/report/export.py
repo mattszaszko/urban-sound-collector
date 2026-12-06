@@ -11,9 +11,12 @@ picks, event times or the site note. Every site is written, including ones the
 customer did not agree to publish (``publish: false``); the map keeps those
 private.
 
+Facade recordings have 3 dB taken off every reading (wall reflection), like
+the calibration offset; ``device.mounting_correction_db`` says what was applied.
+
 A site is refused (no file written) when its recordings differ in side, floor
-or mounting, or come from more than one device (the calibration offset is per
-device).
+or mounting, when the mounting is not set, or when they come from more than one
+device (the calibration offset is per device).
 """
 
 from __future__ import annotations
@@ -53,7 +56,7 @@ from core.report.periods import (
 from core.report.stats import LevelHist, leq_from_energy
 from core.report.timeutil import DEFAULT_SITE_TIMEZONE, resolve_zone
 from core.report.votes import load_display_theme_map
-from core.site import load_site
+from core.site import load_site, mounting_correction_db
 
 FORMAT = "noiserisk.measurement/1"
 SUFFIX = ".measurement.json"
@@ -120,6 +123,13 @@ def check_site_records(entries: list[tuple[Path, dict[str, Any]]]) -> tuple[dict
                 f"The recordings differ in {name} ({detail}). "
                 "Split the measurement or fix the site records."
             ), []
+    if first.get("mounting") is None:
+        removed = first.get("mounting_removed")
+        why = f' (it said "{removed}", which is no longer an option)' if removed else ""
+        return None, (
+            f"No mounting{why}: set where the sensor was mounted (on the façade or "
+            "free-standing) in the site record."
+        ), []
     warnings: list[str] = []
     publish = all(bool(site.get("publish")) for _, site in entries)
     if not publish and any(site.get("publish") for _, site in entries):
@@ -247,6 +257,7 @@ def measurement_payload(
     site: dict[str, Any],
     device_id: str,
     calibration_offset_db: float,
+    mounting_correction_db: float = 0.0,
     tz_name: str,
     exported_at: datetime | None = None,
 ) -> dict[str, Any]:
@@ -265,7 +276,11 @@ def measurement_payload(
             "recordings": len(part.recordings),
             "timezone": tz_name,
         },
-        "device": {"device_id": device_id, "calibration_offset_db": round(float(calibration_offset_db), 2)},
+        "device": {
+            "device_id": device_id,
+            "calibration_offset_db": round(float(calibration_offset_db), 2),
+            "mounting_correction_db": round(float(mounting_correction_db), 1),
+        },
         "coverage": coverage,
         "levels": _levels(part, metrics, coverage),
         "traffic": _traffic(part, coverage),
@@ -343,8 +358,9 @@ def export_measurements(
             continue
         device_id = next(iter(devices))
         offset = float(offsets.get(device_id, default_offset_db))
+        wall = mounting_correction_db(site)
         key = settings_fingerprint(
-            label_map=final_map, themes=themes, tz_name=tz_name, display_db_offset=offset
+            label_map=final_map, themes=themes, tz_name=tz_name, display_db_offset=offset, wall_db=wall
         )
         parts = [
             load_or_build_partial(
@@ -354,7 +370,7 @@ def export_measurements(
                 zone=zone,
                 label_map=final_map,
                 themes=themes,
-                display_db_offset=offset,
+                display_db_offset=offset + wall,
                 growing=is_growing(path),
             )
             for path, _ in entries
@@ -377,6 +393,7 @@ def export_measurements(
             site=site,
             device_id=device_id,
             calibration_offset_db=offset,
+            mounting_correction_db=wall,
             tz_name=tz_name,
             exported_at=exported_at,
         )

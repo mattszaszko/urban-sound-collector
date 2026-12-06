@@ -11,11 +11,15 @@ from zoneinfo import ZoneInfo
 
 from core.jsonfast import loads
 from core.report.aggregate import apply_report_segmentation_overrides, report_label_map
-from core.report.cache import REPORT_LOGIC_VERSION, report_cache_path
+from core.report.cache import (
+    REPORT_LOGIC_VERSION,
+    build_report_for_files,
+    report_cache_path,
+)
 from core.report.export import FORMAT, SITE_FIELDS, export_measurements
 from core.report.partial import ReportPartial
 from core.report.votes import clear_label_map_cache, load_display_theme_map
-from core.site import save_site
+from core.site import load_site, mounting_correction_db, save_site
 
 SITE = {
     "address_id": "0344200000123456",
@@ -144,7 +148,9 @@ class MeasurementExportTests(unittest.TestCase):
             {"first_local": "2026-12-01", "last_local": "2026-12-02", "recordings": 2,
              "timezone": "Europe/Amsterdam"},
         )
-        self.assertEqual(d["device"], {"device_id": "pi-a", "calibration_offset_db": 1.5})
+        self.assertEqual(
+            d["device"], {"device_id": "pi-a", "calibration_offset_db": 1.5, "mounting_correction_db": -3.0}
+        )
 
     def test_coverage_and_levels(self) -> None:
         cov = self.doc["coverage"]
@@ -156,8 +162,9 @@ class MeasurementExportTests(unittest.TestCase):
             self.assertIsNotNone(lv["leq_db"])
             self.assertLessEqual(lv["l90_db"], lv["l50_db"])
             self.assertLessEqual(lv["l50_db"], lv["l10_db"])
-            # Calibrated: background 45–47 dB + 1.5 dB offset.
-            self.assertGreaterEqual(lv["l90_db"], 46.5)
+            # Background 45–47 dB + 1.5 dB calibration − 3 dB wall (façade).
+            self.assertGreaterEqual(lv["l90_db"], 43.5)
+            self.assertLess(lv["l90_db"], 45.0)
         self.assertIsNotNone(levels["lden_db"])
         self.assertGreater(levels["lden_db"], levels["day"]["leq_db"])
 
@@ -247,7 +254,7 @@ class MeasurementExportRulesTests(unittest.TestCase):
 
     def test_one_refused_site_does_not_stop_others(self) -> None:
         self._rec("a.jsonl", SITE)
-        self._rec("b.jsonl", {**SITE, "mounting": "window"})
+        self._rec("b.jsonl", {**SITE, "mounting": "free_field"})
         self._rec("c.jsonl", {**SITE, "address_id": "0344200000999999"})
         results = export_measurements(self.rec, self.out)
         by_id = {r.address_id: r for r in results}
@@ -263,6 +270,52 @@ class MeasurementExportRulesTests(unittest.TestCase):
         self.assertIsNone(res.error)
         self.assertFalse(json.loads(res.path.read_text(encoding="utf-8"))["site"]["publish"])
         self.assertTrue(res.warnings)
+
+    def test_wall_correction_only_on_the_facade(self) -> None:
+        self._rec("a.jsonl", SITE)
+        self._rec("b.jsonl", {**SITE, "address_id": "adr-free", "mounting": "free_field"})
+        by_id = {r.address_id: r for r in export_measurements(self.rec, self.out)}
+        facade = json.loads(by_id[SITE["address_id"]].path.read_text(encoding="utf-8"))
+        free = json.loads(by_id["adr-free"].path.read_text(encoding="utf-8"))
+        self.assertEqual(facade["device"]["mounting_correction_db"], -3.0)
+        self.assertEqual(free["device"]["mounting_correction_db"], 0.0)
+
+    def test_report_corrects_each_recording_by_its_own_site(self) -> None:
+        self._rec("a.jsonl", SITE)
+        self._rec("b.jsonl", {**SITE, "mounting": "free_field"})
+
+        def report(names: list[str]) -> dict:
+            return build_report_for_files(
+                [self.rec / n for n in names], events_for=_events,
+                mounting_correction_for=lambda p: mounting_correction_db(load_site(p)),
+            )
+
+        facade, free, both = report(["a.jsonl"]), report(["b.jsonl"]), report(["a.jsonl", "b.jsonl"])
+        self.assertAlmostEqual(facade["zone_a"]["leq_db"], free["zone_a"]["leq_db"] - 3.0, delta=0.11)
+        self.assertEqual(facade["meta"]["mounting_correction"], {"db": -3.0, "recordings": 1, "total": 1})
+        self.assertNotIn("mounting_correction", free["meta"])
+        self.assertEqual(both["meta"]["mounting_correction"]["recordings"], 1)
+        self.assertEqual(both["meta"]["mounting_correction"]["total"], 2)
+        # The wall correction is part of the summary cache key.
+        after = report(["a.jsonl"])
+        self.assertEqual(after["zone_a"]["leq_db"], facade["zone_a"]["leq_db"])
+        uncorrected = build_report_for_files([self.rec / "a.jsonl"], events_for=_events)
+        self.assertAlmostEqual(uncorrected["zone_a"]["leq_db"], free["zone_a"]["leq_db"], delta=0.01)
+
+    def test_refuses_site_without_mounting(self) -> None:
+        self._rec("a.jsonl", {**SITE, "mounting": None})
+        (res,) = export_measurements(self.rec, self.out)
+        self.assertIsNone(res.path)
+        self.assertIn("set where the sensor was mounted", res.error)
+
+    def test_removed_mounting_reads_as_not_set(self) -> None:
+        self._rec("a.jsonl", SITE)
+        path = self.rec / "a.site.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**data, "mounting": "window"}), encoding="utf-8")
+        (res,) = export_measurements(self.rec, self.out)
+        self.assertIn("set where the sensor was mounted", res.error)
+        self.assertIn("Behind an open window", res.error)
 
     def test_recordings_without_site_are_skipped(self) -> None:
         _write(self.rec / "x.jsonl", START, 60)

@@ -41,6 +41,7 @@ from core.site import (
     common_site,
     delete_site,
     load_site,
+    mounting_correction_db,
     save_site,
     short_label,
     site_path,
@@ -600,6 +601,7 @@ def _build_report_ndjson(
                     rolling_offset_db=rolling_offset_db,
                     split_dip_db=split_dip_db,
                     display_db_offset=float(config.DISPLAY_DB_OFFSET),
+                    mounting_correction_for=lambda p: mounting_correction_db(load_site(p)),
                 )
             except _ReportCancelled:
                 result["cancelled"] = True
