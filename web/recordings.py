@@ -34,12 +34,14 @@ from core.overview_cache import (
     load_cache as load_overview_cache,
 )
 from core.report.cache import build_report_for_files, report_cache_path
+from core.report.export import export_measurements, summarize
 from core.report.stats import LevelHist
 from core.report.timeutil import resolve_zone, to_local
 from core.site import (
     common_site,
     delete_site,
     load_site,
+    mounting_correction_db,
     save_site,
     short_label,
     site_path,
@@ -296,6 +298,11 @@ def _overview_building_payload(path: Path) -> dict | None:
     }
 
 
+def _wall_db(path: Path) -> float:
+    """The recording's wall correction (−3 dB when its site says façade, else 0)."""
+    return mounting_correction_db(load_site(path))
+
+
 def _recording_overview_payload(path: Path, *, loud_threshold: float) -> dict:
     audio_path = sibling_audio_path(path)
     has_audio = audio_path is not None
@@ -311,16 +318,21 @@ def _recording_overview_payload(path: Path, *, loud_threshold: float) -> dict:
             audio_duration_s = float(total) / float(CAPTURE_SAMPLE_RATE)
     if audio_duration_s is None and has_audio and acc.chunks:
         audio_duration_s = float(acc.chunks) * chunk_seconds
-    return acc.payload(
+    calibration, wall = float(config.DISPLAY_DB_OFFSET), _wall_db(path)
+    payload = acc.payload(
         name=path.name,
         has_wav=has_audio,
         wav_name=audio_path.name if has_audio and audio_path else None,
         recording_active=recording_active,
         loud_threshold=loud_threshold,
-        display_db_offset=float(config.DISPLAY_DB_OFFSET),
+        display_db_offset=calibration + wall,
         audio_duration_s=audio_duration_s,
         audio_chunk_seconds=chunk_seconds,
     )
+    # Levels include both; report them apart for the status line.
+    payload["display_db_offset"] = calibration
+    payload["mounting_correction_db"] = wall
+    return payload
 
 
 def _recording_overview_series_payload(
@@ -330,14 +342,16 @@ def _recording_overview_series_payload(
     window_s: float,
 ) -> dict:
     acc = OVERVIEW_STORE.ensure(path, growing=_is_active_recording(path))
+    wall = _wall_db(path)
     payload = read_window(
         path,
         acc,
         center_ms=center_ms,
         window_s=window_s,
-        display_db_offset=float(config.DISPLAY_DB_OFFSET),
+        display_db_offset=float(config.DISPLAY_DB_OFFSET) + wall,
     )
     payload["display_db_offset"] = float(config.DISPLAY_DB_OFFSET)
+    payload["mounting_correction_db"] = wall
     return payload
 
 
@@ -418,12 +432,15 @@ def _report_error_payload(
 
 def _selection_l90_from_overviews(paths: list[Path], display_offset: float) -> float | None:
     """Selection L90 for the "L90 + offset" event mode, from the Inspect caches
-    (so recordings aren't read just to find their quiet level)."""
+    (so recordings aren't read just to find their quiet level). Each recording's
+    levels are shifted by its own wall correction first, as in the report."""
     hist = LevelHist()
     for path in paths:
         acc = OVERVIEW_STORE.ensure(path, growing=_is_active_recording(path))
+        shift = int(round(_wall_db(path) * 10.0))
         for tenth, count in acc.dba_hist.items():
-            hist.counts[int(tenth)] = hist.counts.get(int(tenth), 0) + int(count)
+            key = int(tenth) + shift
+            hist.counts[key] = hist.counts.get(key, 0) + int(count)
             hist.n += int(count)
     raw = hist.percentile(10)
     return round(raw + display_offset, 1) if raw is not None else None
@@ -460,6 +477,43 @@ def set_recording_sites(names: list[str], raw_site: Any) -> dict[str, Any]:
         else:
             save_site(path, site)
     return {"ok": True, "updated": [p.name for p in paths], "site": site}
+
+
+# Default folder for map exports (gitignored); the user can pick another.
+MEASUREMENT_EXPORT_DIR = "exports/measurements"
+
+
+def resolve_export_dir(raw: Any) -> Path:
+    """The export folder: absolute, or relative to the repository. Raises ValueError."""
+    text = str(raw or "").strip() or MEASUREMENT_EXPORT_DIR
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = config.REPO_ROOT / path
+    path = path.resolve()
+    if path.exists() and not path.is_dir():
+        raise ValueError(f"Not a folder: {path}")
+    return path
+
+
+def export_measurement_sites(out_dir: Path, *, address_id: str | None = None) -> dict[str, Any]:
+    """Write ``<address_id>.measurement.json`` per measured site (blocking; use a thread)."""
+    results = export_measurements(
+        config.RECORDINGS_DIR,
+        out_dir,
+        address_id=address_id,
+        default_offset_db=float(config.DISPLAY_DB_OFFSET),
+        timezone_name=config.SITE_TIMEZONE,
+        events_for=_stream_report_events,
+        is_growing=_is_active_recording,
+    )
+    return {
+        "ok": True,
+        "out_dir": str(out_dir),
+        "written": sum(1 for r in results if r.path),
+        "refused": sum(1 for r in results if r.error),
+        "sites": [r.to_dict() for r in results],
+        "summary": summarize(results),
+    }
 
 
 def _build_report_ndjson(
@@ -562,6 +616,7 @@ def _build_report_ndjson(
                     rolling_offset_db=rolling_offset_db,
                     split_dip_db=split_dip_db,
                     display_db_offset=float(config.DISPLAY_DB_OFFSET),
+                    mounting_correction_for=lambda p: mounting_correction_db(load_site(p)),
                 )
             except _ReportCancelled:
                 result["cancelled"] = True

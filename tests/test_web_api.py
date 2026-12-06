@@ -160,6 +160,34 @@ class WebApiTests(unittest.TestCase):
         self.assertTrue(win["ok"])
         self.assertGreater(len(win["points"]), 0)
 
+    def test_inspect_and_selection_l90_use_the_wall_correction(self) -> None:
+        from core.site import save_site
+
+        c = self._client("viewer")
+        t = "2026-11-30T12:00:10.000Z"
+
+        def levels() -> tuple[dict, list[float]]:
+            ov = c.get(f"/api/recordings/{self.name}/overview").json()
+            win = c.get(f"/api/recordings/{self.name}/overview/series", params={"t": t}).json()
+            return ov, [p["dba"] for p in win["points"]]
+
+        before, before_pts = levels()
+        l90_before = self.recordings._selection_l90_from_overviews([self.rec_dir / self.name], 0.0)
+        self.assertEqual(before["mounting_correction_db"], 0.0)
+        save_site(self.rec_dir / self.name, SITE)  # façade
+        after, after_pts = levels()
+        self.assertEqual(after["mounting_correction_db"], -3.0)
+        self.assertEqual(after["display_db_offset"], 0.0)
+        self.assertEqual(after["summary"]["loudness"]["dba_median"], before["summary"]["loudness"]["dba_median"] - 3.0)
+        self.assertEqual(after_pts, [round(v - 3.0, 1) for v in before_pts])
+        l90_after = self.recordings._selection_l90_from_overviews([self.rec_dir / self.name], 0.0)
+        self.assertAlmostEqual(l90_after, l90_before - 3.0, places=6)
+        # Free-standing: no correction.
+        save_site(self.rec_dir / self.name, {**SITE, "mounting": "free_field"})
+        free, _ = levels()
+        self.assertEqual(free["mounting_correction_db"], 0.0)
+        self.assertEqual(free["summary"]["loudness"]["dba_median"], before["summary"]["loudness"]["dba_median"])
+
     def test_large_overview_builds_in_background(self) -> None:
         c = self._client("viewer")
         with mock.patch.object(self.recordings, "OVERVIEW_BACKGROUND_BYTES", 10):
@@ -226,6 +254,10 @@ class WebApiTests(unittest.TestCase):
         r = c.post("/api/recordings/report", json={"files": [self.name, second]})
         last = [json.loads(x) for x in r.text.splitlines() if x.strip()][-1]
         self.assertIn("Lijnmarkt 20, 3511KH Utrecht", json.dumps(last["report"]))
+        # Façade site: −3 dB wall correction on both recordings, stated in the report.
+        self.assertEqual(
+            last["report"]["meta"]["mounting_correction"], {"db": -3.0, "recordings": 2, "total": 2}
+        )
         r = c.post("/api/recordings/site", json={"files": [second], "site": None})
         self.assertEqual(r.status_code, 200)
         self.assertFalse((self.rec_dir / "rec2.site.json").exists())
@@ -245,6 +277,26 @@ class WebApiTests(unittest.TestCase):
         r = c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})
         self.assertEqual(r.status_code, 403)
         self.assertFalse((self.rec_dir / "rec.site.json").exists())
+
+    def test_admin_exports_measurements(self) -> None:
+        c = self._client("admin")
+        c.post("/api/recordings/site", json={"files": [self.name], "site": SITE})
+        out = Path(self._tmp.name) / "export"
+        r = c.post("/api/measurements/export", json={"out_dir": str(out)})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual((body["written"], body["refused"]), (1, 0))
+        doc = json.loads((out / f"{SITE['address_id']}.measurement.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["format"], "noiserisk.measurement/1")
+        self.assertEqual(doc["device"]["mounting_correction_db"], -3.0)
+        self.assertFalse(doc["site"]["publish"])
+
+    def test_viewer_cannot_export_measurements(self) -> None:
+        c = self._client("viewer")
+        out = Path(self._tmp.name) / "export"
+        r = c.post("/api/measurements/export", json={"out_dir": str(out)})
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse(out.exists())
 
     def test_start_rejects_invalid_site_before_starting(self) -> None:
         c = self._client("admin")

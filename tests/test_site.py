@@ -54,6 +54,8 @@ class ValidateTests(unittest.TestCase):
             {**GOOD, "floor": 2.5},
             {**GOOD, "floor": True},
             {**GOOD, "mounting": "roof"},
+            {**GOOD, "mounting": "window"},
+            {**GOOD, "mounting": "indoor"},
             "not a dict",
         ]
         for raw in bad:
@@ -89,6 +91,26 @@ class FileTests(unittest.TestCase):
         self.assertIsNone(S.load_site(self.jsonl))
         S.site_path(self.jsonl).write_text(json.dumps({"side": "north"}), encoding="utf-8")
         self.assertIsNone(S.load_site(self.jsonl))
+
+    def test_removed_mounting_reads_as_not_set(self) -> None:
+        for old, label in (("window", "Behind an open window"), ("indoor", "Indoors")):
+            with self.subTest(old=old):
+                record = {**GOOD, "mounting": old, "publish": True, "updated_at": "2026-12-01T10:00:00Z"}
+                S.site_path(self.jsonl).write_text(json.dumps(record), encoding="utf-8")
+                loaded = S.load_site(self.jsonl)
+                self.assertIsNone(loaded["mounting"])
+                self.assertEqual(loaded["mounting_removed"], label)
+                self.assertEqual(loaded["address_id"], GOOD["address_id"])
+                self.assertTrue(loaded["publish"])
+                self.assertEqual(S.mounting_correction_db(loaded), 0.0)
+                # Saving it again drops the marker.
+                self.assertNotIn("mounting_removed", S.save_site(self.jsonl, loaded))
+
+    def test_wall_correction(self) -> None:
+        self.assertEqual(S.mounting_correction_db({**GOOD, "mounting": "facade"}), -3.0)
+        self.assertEqual(S.mounting_correction_db({**GOOD, "mounting": "free_field"}), 0.0)
+        self.assertEqual(S.mounting_correction_db({**GOOD, "mounting": None}), 0.0)
+        self.assertEqual(S.mounting_correction_db(None), 0.0)
 
     def test_invalid_save_writes_nothing(self) -> None:
         with self.assertRaises(S.SiteError):

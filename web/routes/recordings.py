@@ -38,6 +38,8 @@ from web.recordings import (
     _repair_flac_if_needed,
     _report_error_payload,
     _safe_recordings_path,
+    export_measurement_sites,
+    resolve_export_dir,
     set_recording_sites,
 )
 
@@ -325,6 +327,40 @@ async def api_recordings_site(request: Request):
             {"ok": False, "error": "site_invalid", "message": str(exc)}, status_code=400
         )
     return JSONResponse(result, status_code=200 if result.get("ok") else 404)
+
+
+@router.post("/api/measurements/export")
+async def api_measurements_export(request: Request):
+    """Admin-only: write one ``<address_id>.measurement.json`` per measured site.
+
+    Body: {"out_dir": "..."} (absolute, or relative to the repository; default
+    exports/measurements) and optionally {"address_id": "..."} for one site.
+    """
+    denied = _require_admin_json(request)
+    if denied:
+        return denied
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+    try:
+        out_dir = resolve_export_dir(body.get("out_dir"))
+    except (ValueError, OSError) as exc:
+        return JSONResponse({"ok": False, "error": "bad_folder", "message": str(exc)}, status_code=400)
+    address_id = body.get("address_id")
+    if address_id is not None and not isinstance(address_id, str):
+        return JSONResponse({"ok": False, "error": "bad_request"}, status_code=400)
+    try:
+        result = await run_in_threadpool(export_measurement_sites, out_dir, address_id=address_id)
+    except OSError as exc:
+        logger.warning("Measurement export failed: %s", exc)
+        return JSONResponse(
+            {"ok": False, "error": "io_error", "message": f"Could not write the export: {exc}"},
+            status_code=500,
+        )
+    return JSONResponse(result)
 
 
 @router.post("/api/recordings/delete")

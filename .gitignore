@@ -13,6 +13,8 @@ config/local/
 recordings/
 runs/   # legacy path; prefer recordings/
 logs/
+# Map exports (exact addresses; never commit)
+exports/
 *.jsonl
 *.log
 *.wav

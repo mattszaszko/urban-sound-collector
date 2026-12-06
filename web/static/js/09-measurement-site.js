@@ -59,6 +59,7 @@ function createSiteFields(root, { onChange } = {}) {
   const side = q('[data-site-side]');
   const floor = q('[data-site-floor]');
   const mounting = q('[data-site-mounting]');
+  const mountingNote = q('[data-site-mounting-note]');
   const text = q('[data-site-note]');
   const publish = q('[data-site-publish]');
   const defaultNote = note ? note.textContent : '';
@@ -161,6 +162,7 @@ function createSiteFields(root, { onChange } = {}) {
     }
   });
   address.addEventListener('blur', () => setTimeout(closeList, 150));
+  mounting.addEventListener('change', () => { if (mountingNote) mountingNote.hidden = true; });
   [side, floor, mounting, text, publish].forEach((el) => {
     el.addEventListener('input', changed);
     el.addEventListener('change', changed);
@@ -191,6 +193,14 @@ function createSiteFields(root, { onChange } = {}) {
       side.value = (site && site.side) || '';
       floor.value = site && site.floor !== null && site.floor !== undefined ? String(site.floor) : '';
       mounting.value = (site && site.mounting) || '';
+      if (mountingNote) {
+        // Old records said "behind an open window" or "indoors": those options are gone.
+        const removed = site && site.mounting_removed;
+        mountingNote.textContent = removed
+          ? `This site said "${removed}", which is no longer an option. Pick on the façade or free-standing.`
+          : '';
+        mountingNote.hidden = !removed;
+      }
       text.value = (site && site.note) || '';
       publish.checked = !!(site && site.publish);
       setNote('');
@@ -331,4 +341,37 @@ function createSiteFields(root, { onChange } = {}) {
     });
     syncBulk();
   }
+}());
+
+// ── Data page: "Export for map" (one .measurement.json per measured address) ──
+(function initMeasurementExport() {
+  const btn = document.getElementById('measurement-export-btn');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    if (guardViewerAction()) return;
+    const folder = window.prompt(
+      'Folder on this device for the export files (relative to the app folder, or a full path):',
+      'exports/measurements',
+    );
+    if (folder === null) return;
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = 'Exporting…';
+    try {
+      const { ok, data } = await apiFetch('/api/measurements/export', {
+        method: 'POST',
+        body: JSON.stringify({ out_dir: folder }),
+      });
+      if (ok && data && data.ok) {
+        window.alert(`${data.summary}
+
+Folder: ${data.out_dir}`);
+      } else {
+        window.alert((data && (data.message || data.error)) || 'The export failed.');
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  });
 }());
