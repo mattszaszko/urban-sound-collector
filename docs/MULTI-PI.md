@@ -6,14 +6,14 @@ data files, web UI, and public URL.
 ## Architecture
 
 ```text
-dashboard.blissplot.com    →  tunnel A  →  Pi A  →  localhost:8080
-dashboard-b.blissplot.com  →  tunnel B  →  Pi B  →  localhost:8080
+sensor-01.blissplot.com  →  tunnel A  →  Pi A  →  localhost:8080
+sensor-02.blissplot.com  →  tunnel B  →  Pi B  →  localhost:8080
 ```
 
 | Rule | Why |
 |---|---|
 | **One tunnel per Pi** | Each tunnel token connects one device to Cloudflare |
-| **One subdomain per Pi** | each `dashboard*` hostname must point at a single origin |
+| **One subdomain per Pi** | each `sensor-NN` hostname must point at a single origin |
 | **Never share a tunnel token** | Two Pis with the same token split traffic randomly |
 | **Same Git repo on every Pi** | Code is identical; `.env` differs per device |
 | **Unique `SITE_LABEL` + `PUBLIC_URL`** | So the web UI shows which Pi you are on |
@@ -31,11 +31,11 @@ Use this table when adding Pi #2, #3, …
 | Step | Pi A (existing) | Pi B (new) |
 |---|---|---|
 | Hostname | e.g. `raspberrypi` | e.g. `pi-site-b` (set in Imager) |
-| Subdomain | `dashboard.blissplot.com` | `dashboard-b.blissplot.com` |
+| Subdomain | `sensor-01.blissplot.com` | `sensor-02.blissplot.com` |
 | Cloudflare tunnel | `urban-noise-pi` (keep) | **Create new** tunnel |
 | `SITE_LABEL` in `.env` | e.g. `Amsterdam window` | e.g. `Site B balcony` |
 | `SITE_TIMEZONE` in `.env` | e.g. `Europe/Amsterdam` | e.g. `Europe/Berlin` |
-| `PUBLIC_URL` in `.env` | `https://dashboard.blissplot.com` | `https://dashboard-b.blissplot.com` |
+| `PUBLIC_URL` in `.env` | `https://sensor-01.blissplot.com` | `https://sensor-02.blissplot.com` |
 | `DEVICE_ID` in `.env` | leave empty → hostname | leave empty → hostname |
 | `SECRET_KEY` | unique | **new** random key per Pi |
 
@@ -109,7 +109,7 @@ Example for **second Pi**:
 USC_PASSWORD=your-shared-or-unique-password
 SECRET_KEY=<run: python3 -c "import secrets; print(secrets.token_hex(32))">
 SITE_LABEL=Site B balcony
-PUBLIC_URL=https://dashboard-b.blissplot.com
+PUBLIC_URL=https://sensor-02.blissplot.com
 DEVICE_ID=
 ALSA_DEVICE=plughw:CARD=sndrpigooglevoi,DEV=0
 ```
@@ -156,7 +156,7 @@ sudo systemctl status cloudflared
 ```
 
 5. **Public hostname** (in tunnel config):
-   - Subdomain: `dashboard-b` (pick a unique name)
+   - Subdomain: the next free `sensor-NN` (e.g. `sensor-03`)
    - Domain: `blissplot.com`
    - Service: `HTTP` → `localhost:8080`
 
@@ -178,7 +178,7 @@ sudo systemctl status urban-sound-web cloudflared
 
 ## Adding a second Pi while the first keeps running
 
-1. **Leave Pi A alone** — its tunnel and `dashboard.blissplot.com` keep working.
+1. **Leave Pi A alone** — its tunnel and `sensor-01.blissplot.com` keep working.
 2. Set up Pi B using the checklist above with a **new tunnel** and **new subdomain**.
 3. Update Pi B's `.env` with `SITE_LABEL` and `PUBLIC_URL` for the new URL.
 4. Bookmark both URLs — each controls only its own Pi.
@@ -187,21 +187,26 @@ sudo systemctl status urban-sound-web cloudflared
 
 ## Moving a Pi from mattszaszko.com to blissplot.com
 
-The dashboard used to be at `noise.mattszaszko.com` (and `noise-*.mattszaszko.com`). The steps below
+Each device gets its own `sensor-NN.blissplot.com` (two digits; neutral names, because customers get these links:
+no place or Pi model in them). `dashboard.blissplot.com` is kept free for a later overview of all devices.
+
+The dashboards used to be at `noise.mattszaszko.com` (Pi 1 → `sensor-01`) and `noise2.mattszaszko.com`
+(Pi 2 → `sensor-02`). The steps below
 move it without breaking old links, such as the demo link on blissplot.com/measurement. No code change is needed:
 `PUBLIC_URL` is only shown in the UI, and the session cookie and the `CF-Connecting-IP` check don't depend on the hostname.
 
 1. **Add the new hostname** to the Pi's existing tunnel (Zero Trust → Networks → Tunnels → the tunnel →
-   Public hostname → Add): subdomain `dashboard` (or `dashboard-b`, …), domain `blissplot.com`,
+   Public hostname → Add): subdomain `sensor-01` (or `sensor-02`, …), domain `blissplot.com`,
    service `HTTP` → `localhost:8080`. Keep the old hostname for now. Both serve the same Pi.
-2. Set `PUBLIC_URL=https://dashboard.blissplot.com` in the Pi's `.env` and
+2. Set `PUBLIC_URL=https://sensor-01.blissplot.com` (the Pi's own name) in its `.env` and
    `sudo systemctl restart urban-sound-web` (a running recording is not affected).
 3. Open the new URL, log in, and open a `/demo/<token>` link to check it.
 4. **Update the links** in `../noiserisk-map`: the two "Dashboard" links in `web/measurement.html`, then
    rerun `python scripts/build_nl.py` so `web/nl/meting.html` follows.
 5. **Redirect the old hostname** (Cloudflare → `mattszaszko.com` zone → Rules → Redirect Rules):
    hostname equals `noise.mattszaszko.com` → dynamic
-   `concat("https://dashboard.blissplot.com", http.request.uri.path)`, status 301, preserve query string.
+   `concat("https://sensor-01.blissplot.com", http.request.uri.path)`, status 301, preserve query string.
+   Same for `noise2.mattszaszko.com` → `sensor-02.blissplot.com`.
    Then remove the old public hostname from the tunnel. A proxied DNS record for the old name has to
    stay, or the rule never runs. Keep the redirect for at least a year.
 
