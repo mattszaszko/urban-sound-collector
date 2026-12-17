@@ -583,8 +583,24 @@ sudo bash ~/urban-sound-collector/web/setup-shutdown-sudoers.sh
 | `AUDIO_FORMAT` | `flac` | Container when Record audio is on (`flac` or `wav`) |
 | `PUBLIC_URL` | *(empty)* | This Pi's public URL (set per Pi) |
 | `ALSA_DEVICE` | `plughw:CARD=sndrpigooglevoi,DEV=0` | Default ALSA device in UI |
+| `HEALTH_TOKEN` | *(empty)* | Bearer token for `GET /api/health` (device status for the all-devices overview); empty = endpoint off (404). Unique per Pi |
 
 The `.env` file is gitignored — never commit it. Copy `.env.example` on each Pi.
+
+### Device status (`GET /api/health`)
+
+A small read-only status for the later all-devices overview at `dashboard.blissplot.com`, fetched
+server-side with `Authorization: Bearer <HEALTH_TOKEN>` (no session cookie). It returns
+`device_id`, `site_label`, `public_url`, `version` (git short hash), `uptime_s` (Pi) and `web_uptime_s`,
+`recording` (`running`, `name`, `started_at`, `last_write_age_s` from the JSONL file's mtime), `disk`
+(free/total bytes), `cpu_temp_c`, `calibration_offset_db` (`DISPLAY_DB_OFFSET`) and `backfill`
+(startup cache backfill `running`/`done`/`total`). It never reads a recording.
+No `HEALTH_TOKEN` → 404; a missing or wrong token → 401 and counts towards the same 15-minute
+IP lockout as the login form (then 429).
+
+```bash
+curl -H "Authorization: Bearer $HEALTH_TOKEN" https://sensor-01.blissplot.com/api/health
+```
 
 ---
 

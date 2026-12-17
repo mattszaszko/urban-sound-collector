@@ -110,11 +110,21 @@ USC_PASSWORD=your-shared-or-unique-password
 SECRET_KEY=<run: python3 -c "import secrets; print(secrets.token_hex(32))">
 SITE_LABEL=Site B balcony
 PUBLIC_URL=https://sensor-02.blissplot.com
+HEALTH_TOKEN=<run: python3 -c "import secrets; print(secrets.token_urlsafe(32))">
 DEVICE_ID=
 ALSA_DEVICE=plughw:CARD=sndrpigooglevoi,DEV=0
 ```
 
 Leave `DEVICE_ID` empty to use the Pi hostname in JSONL events.
+
+`HEALTH_TOKEN` (optional, unique per Pi) turns on `GET /api/health`, the status the all-devices overview at
+`dashboard.blissplot.com` reads with `Authorization: Bearer <token>`. Store the same value as that Pi's secret
+in the overview Worker. Without it the endpoint returns 404. Wrong tokens count towards the login lockout
+(5 failures = 15 min), so a misconfigured Worker locks itself out for 15 minutes. Check a Pi with:
+
+```bash
+curl -H "Authorization: Bearer <token>" https://sensor-02.blissplot.com/api/health
+```
 
 ### 7. Collector smoke test
 

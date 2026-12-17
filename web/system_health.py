@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -525,4 +526,107 @@ def _system_telemetry() -> dict[str, Any]:
         "disk": disk,
         "network": network,
         "overall_level": overall,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Device status for the all-devices overview (GET /api/health)
+# ---------------------------------------------------------------------------
+
+_WEB_STARTED_AT = time.time()
+_APP_VERSION: str | None = None
+
+
+def _app_version() -> str:
+    """Short git hash of the checkout, read once (``unknown`` without git)."""
+    global _APP_VERSION
+    if _APP_VERSION is None:
+        version = "unknown"
+        try:
+            out = subprocess.run(
+                ["git", "rev-parse", "--short", "HEAD"],
+                cwd=str(config.REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                version = out.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _APP_VERSION = version
+    return _APP_VERSION
+
+
+def _recording_health() -> dict[str, Any]:
+    """Is a recording running, its file name, start time and last write age.
+
+    Uses the process table and file metadata only; never reads the recording."""
+    from web.collector import _find_collector_process  # avoid import cycles
+
+    proc = _find_collector_process()
+    if proc is None:
+        return {"running": False, "name": None, "started_at": None, "last_write_age_s": None}
+    name = None
+    started_at = None
+    last_write_age_s = None
+    try:
+        cmd = proc.cmdline()
+        started_at = datetime.fromtimestamp(proc.create_time(), timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        cmd = []
+    for i, part in enumerate(cmd):
+        if part in ("-o", "--output") and i + 1 < len(cmd):
+            path = Path(cmd[i + 1])
+            name = path.name
+            try:
+                last_write_age_s = max(0, int(time.time() - path.stat().st_mtime))
+            except OSError:
+                pass
+            break
+    return {
+        "running": True,
+        "name": name,
+        "started_at": started_at,
+        "last_write_age_s": last_write_age_s,
+    }
+
+
+def device_health() -> dict[str, Any]:
+    """Small status snapshot for the dashboard.blissplot.com overview. Blocking:
+    call from a sync route (thread pool)."""
+    from web.labels import backfill_status  # avoid import cycles
+
+    try:
+        uptime_s = max(0, int(time.time() - psutil.boot_time()))
+    except Exception:  # noqa: BLE001
+        uptime_s = None
+    disk = _disk_usage_summary(config.RECORDINGS_DIR)
+    backfill = backfill_status()
+    return {
+        "ok": True,
+        "device_id": config.DEFAULT_DEVICE_ID,
+        "site_label": config.SITE_LABEL or None,
+        "public_url": config.PUBLIC_URL or None,
+        "version": _app_version(),
+        "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "uptime_s": uptime_s,
+        "web_uptime_s": max(0, int(time.time() - _WEB_STARTED_AT)),
+        "recording": _recording_health(),
+        "disk": {
+            "free_bytes": disk.get("free_bytes"),
+            "total_bytes": disk.get("total_bytes"),
+            "free_pct": disk.get("free_pct"),
+            "level": disk.get("level"),
+        },
+        "cpu_temp_c": _read_cpu_temp_c(),
+        "calibration_offset_db": float(config.DISPLAY_DB_OFFSET),
+        "backfill": {
+            "running": bool(backfill.get("running")),
+            "done": int(backfill.get("done") or 0),
+            "total": int(backfill.get("total") or 0),
+        },
     }

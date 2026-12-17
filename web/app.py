@@ -28,6 +28,7 @@ from web.labels import (
 from web.recordings import OVERVIEW_STORE
 from web.routes import auth as auth_routes  # noqa: E402
 from web.routes import control as control_routes  # noqa: E402
+from web.routes import health as health_routes  # noqa: E402
 from web.routes import labels as labels_routes  # noqa: E402
 from web.routes import ml as ml_routes  # noqa: E402
 from web.routes import pages as pages_routes  # noqa: E402
@@ -67,6 +68,7 @@ app.include_router(control_routes.router)
 app.include_router(recordings_routes.router)
 app.include_router(labels_routes.router)
 app.include_router(ml_routes.router)
+app.include_router(health_routes.router)
 
 
 if __name__ == "__main__":
