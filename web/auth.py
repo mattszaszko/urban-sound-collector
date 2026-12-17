@@ -140,11 +140,17 @@ LOGIN_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>noiserisk — Login</title>
-<link rel="icon" type="image/png" href="/static/noiserisk-logo.png">
+<title>blissplot — Login</title>
+<link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pacifico&text=blissplot.&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
 <style>
   *{{box-sizing:border-box;margin:0;padding:0}}
-  body{{font-family:system-ui,sans-serif;background:#0f172a;color:#f1f5f9;
+  body{{font-family:"Plus Jakarta Sans",system-ui,sans-serif;background:#0f172a;color:#f1f5f9;
        display:flex;align-items:center;justify-content:center;min-height:100vh;
        padding:1rem}}
   .card{{background:#1e293b;border-radius:12px;padding:2rem;width:min(90vw,380px);
@@ -153,25 +159,26 @@ LOGIN_HTML = """<!doctype html>
   .brand img{{width:2.25rem;height:2.25rem;display:block;line-height:0;
              border:0;box-shadow:none;background:transparent;object-fit:contain}}
   .brand-mark{{display:inline-flex;align-items:center;gap:.45rem;line-height:1}}
-  h1{{margin:0;padding:0;font-size:1.35rem;color:#f1f5f9;letter-spacing:.01em;
-     text-transform:lowercase;font-weight:700;line-height:1}}
+  h1{{margin:0;padding:0;font-size:1.6rem;color:#f1f5f9;font-family:"Pacifico",cursive;
+     font-weight:400;line-height:1;position:relative;top:-.15rem}}
+  .brand-dot{{color:#5ccb9f}}
   .brand-beta{{display:inline-flex;align-items:center;justify-content:center;
               padding:.18rem .42rem;border-radius:999px;line-height:1;
               font-size:.58rem;font-weight:750;letter-spacing:.06em;text-transform:uppercase;
-              color:#a5b4fc;background:rgba(99,102,241,.18);
-              border:1px solid rgba(165,180,252,.22)}}
+              color:#5ccb9f;background:rgba(92,203,159,.16);
+              border:1px solid rgba(92,203,159,.45)}}
   .sub{{font-size:.8rem;color:#94a3b8;margin-bottom:1.25rem;line-height:1.4}}
   .role-toggle{{display:flex;gap:.35rem;margin-bottom:1rem;background:#0f172a;
                border:1px solid #334155;border-radius:8px;padding:.25rem}}
   .role-toggle label{{flex:1;text-align:center;padding:.55rem .4rem;border-radius:6px;
                      font-size:.85rem;font-weight:600;cursor:pointer;color:#94a3b8}}
   .role-toggle input{{position:absolute;opacity:0;pointer-events:none}}
-  .role-toggle label:has(input:checked){{background:#0ea5e9;color:#fff}}
+  .role-toggle label:has(input:checked){{background:#5ccb9f;color:#2a2a33}}
   input[type=password]{{width:100%;padding:.75rem;border:1px solid #334155;border-radius:8px;
         background:#0f172a;color:#f1f5f9;font-size:1rem;margin-bottom:1rem}}
-  button[type=submit]{{width:100%;padding:.75rem;background:#0ea5e9;border:none;border-radius:8px;
-         color:#fff;font-size:1rem;cursor:pointer;font-weight:600}}
-  button[type=submit]:hover{{background:#38bdf8}}
+  button[type=submit]{{width:100%;padding:.75rem;background:#5ccb9f;border:none;border-radius:8px;
+         color:#2a2a33;font-size:1rem;cursor:pointer;font-weight:600;font-family:inherit}}
+  button[type=submit]:hover{{background:#45b98b}}
   .err{{color:#f87171;font-size:.875rem;margin-bottom:1rem}}
   .hint{{font-size:.72rem;color:#64748b;margin-top:.85rem;line-height:1.4}}
 </style>
@@ -179,9 +186,9 @@ LOGIN_HTML = """<!doctype html>
 <body>
 <div class="card">
   <div class="brand">
-    <img src="/static/noiserisk-logo.png" alt="">
+    <img src="/static/brand/logo.svg" alt="">
     <div class="brand-mark">
-      <h1>noiserisk</h1>
+      <h1>blissplot<span class="brand-dot">.</span></h1>
       <span class="brand-beta">Beta</span>
     </div>
   </div>

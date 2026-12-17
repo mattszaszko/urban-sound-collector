@@ -1,5 +1,7 @@
 # Urban Sound Collector
 
+The collector and dashboard behind the **blissplot sensor** ([blissplot.com/measurement](https://blissplot.com/measurement)). The UI was called noiserisk before.
+
 Raspberry Pi edge collector for live urban noise monitoring.
 
 Captures audio from an **INMP441 I2S microphone**, aligns 24-bit PCM from ALSA,
@@ -416,7 +418,7 @@ device — phone, PC, anywhere on the internet — via a **Cloudflare Tunnel**
     (WAV ~330 MB/hour; FLAC usually much smaller, lossless)
   - Optional **Where is the device?** — the home's address (PDOK search, BAG address
     ID), side, floor, mounting, a note, and whether the customer agrees to show the
-    measurement on the noiserisk map. Saved as `<name>.site.json` next to the JSONL
+    measurement on the blissplot map. Saved as `<name>.site.json` next to the JSONL
     (`core/site.py`); the last site is remembered for the next start
 - Stop an active recording
 - Live status: chunk count, elapsed time, last label, dBA, last CLAP, Spectrum

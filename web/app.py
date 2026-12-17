@@ -52,7 +52,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="noiserisk", lifespan=_lifespan)
+app = FastAPI(title="blissplot", lifespan=_lifespan)
 if _STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 

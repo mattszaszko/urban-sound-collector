@@ -105,7 +105,7 @@ function ensureOverviewChart() {
         {
           label: 'dBA',
           data: [],
-          borderColor: cssVar('--accent'),
+          borderColor: cssVar('--data'),
           borderWidth: 2,
           pointRadius: 0,
           tension: 0.15,

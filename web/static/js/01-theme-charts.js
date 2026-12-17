@@ -38,9 +38,9 @@ function applyLoudnessDatasetColors(chart) {
   if (!chart || !chart.data || !chart.data.datasets) return;
   const ds = chart.data.datasets;
   if (ds[0]) {
-    // Accent is fallback when a segment has no centroid; segment.borderColor wins per edge.
-    ds[0].borderColor = cssVar('--accent');
-    if (ds[0].backgroundColor) ds[0].backgroundColor = cssVar('--accent-soft');
+    // The data colour is the fallback when a segment has no centroid; segment.borderColor wins per edge.
+    ds[0].borderColor = cssVar('--data');
+    if (ds[0].backgroundColor) ds[0].backgroundColor = cssVar('--data-soft');
   }
   if (ds[1]) ds[1].borderColor = cssVar('--muted');
   if (ds[2]) {
@@ -81,7 +81,7 @@ function lerpColor(a, b, t) {
 
 function hzToColor(centroidHz) {
   const hz = Number(centroidHz);
-  if (!Number.isFinite(hz) || hz <= 0) return cssVar('--accent');
+  if (!Number.isFinite(hz) || hz <= 0) return cssVar('--data');
   const lo = Math.log10(80);
   const hi = Math.log10(8000);
   const t = Math.max(0, Math.min(1, (Math.log10(Math.max(hz, 1)) - lo) / (hi - lo)));
@@ -109,7 +109,7 @@ function spectrumSegmentBorderColor(ctx) {
   const p1 = ctx.p1 && ctx.p1.raw;
   const hz = (p1 && p1.centroid_hz != null) ? p1.centroid_hz
     : (p0 && p0.centroid_hz != null) ? p0.centroid_hz : null;
-  if (hz == null || !Number.isFinite(Number(hz))) return cssVar('--accent');
+  if (hz == null || !Number.isFinite(Number(hz))) return cssVar('--data');
   return hzToColor(hz);
 }
 
@@ -194,8 +194,8 @@ function applyReportHourlyDatasetColors(chart) {
       return;
     }
     if (ds.$role === 'leq') {
-      ds.borderColor = cssVar('--accent');
-      ds.backgroundColor = cssVar('--accent-soft');
+      ds.borderColor = cssVar('--data');
+      ds.backgroundColor = cssVar('--data-soft');
     }
   });
 }

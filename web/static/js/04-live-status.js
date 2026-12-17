@@ -591,8 +591,8 @@ function ensureLoudnessChart() {
         {
           label: 'dBA',
           data: [],
-          borderColor: cssVar('--accent'),
-          backgroundColor: cssVar('--accent-soft'),
+          borderColor: cssVar('--data'),
+          backgroundColor: cssVar('--data-soft'),
           borderWidth: 2,
           pointRadius: 0,
           tension: 0.15,

@@ -53,8 +53,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>noiserisk</title>
-<link rel="icon" type="image/png" href="/static/noiserisk-logo.png">
+<title>blissplot</title>
+<link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pacifico&text=blissplot.&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,500,0,0&display=swap">
 <link rel="stylesheet" href="/static/css/app.css?v={{ asset_version }}">
 <script>
@@ -77,10 +83,10 @@
   <div class="sidebar-scroll">
     <div class="sidebar-brand">
       <div class="sidebar-brand-icon" aria-hidden="true">
-        <img src="/static/noiserisk-logo.png" alt="">
+        <img src="/static/brand/logo.svg" alt="">
       </div>
       <div class="sidebar-brand-mark">
-        <h1>noiserisk</h1>
+        <h1>blissplot<span class="brand-dot">.</span></h1>
         <span class="brand-beta">Beta</span>
       </div>
     </div>
@@ -468,7 +474,7 @@
       {% if user_role != 'viewer' %}
       <button type="button" class="btn-secondary-sm" id="site-bulk-btn" disabled>Set site</button>
       <button type="button" class="btn-secondary-sm" id="measurement-export-btn"
-              title="Download the noiserisk map export: one file per measured address. One file per address (several addresses come as a zip). With recordings ticked, only those; with none ticked, every recording that has a site.">Export for map</button>
+              title="Download the blissplot map export: one file per measured address. One file per address (several addresses come as a zip). With recordings ticked, only those; with none ticked, every recording that has a site.">Export for map</button>
       {% endif %}
       <button type="button" class="btn-danger-sm" id="bulk-delete-btn" disabled>Delete selected</button>
     </div>
@@ -676,7 +682,7 @@
       </div>
     </div>
     <div class="report-line-legend" id="rpt-line-legend" aria-label="Noise profile series">
-      <span><i class="swatch line" style="background:var(--accent)"></i>Blue line — overall level for the hour</span>
+      <span><i class="swatch line" style="background:var(--data)"></i>Blue line — overall level for the hour</span>
       <span><i class="swatch range" aria-hidden="true"></i>Soft band — quieter moments to louder spikes within the hour</span>
       <span><i class="swatch bar-mini" aria-hidden="true"></i>Bars — noisy moments %</span>
       <span id="rpt-gap-legend" hidden><i class="swatch gap-mark" aria-hidden="true"></i>Hatched break — time gap with no recordings</span>

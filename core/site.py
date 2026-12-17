@@ -1,7 +1,7 @@
 """Where a recording was measured (``<name>.site.json`` next to the JSONL).
 
 The site record ties a recording to a home: the BAG address (the same key the
-noiserisk map uses), the side of the building, the floor and how the device was
+blissplot map uses), the side of the building, the floor and how the device was
 mounted. It is optional; recordings without one keep working everywhere.
 
 ``publish`` records whether the customer agreed to show the measurement on the
