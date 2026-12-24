@@ -598,7 +598,8 @@ def _recording_health() -> dict[str, Any]:
 def device_health() -> dict[str, Any]:
     """Small status snapshot for the dashboard.blissplot.com overview. Blocking:
     call from a sync route (thread pool)."""
-    from web.labels import backfill_status  # avoid import cycles
+    from web.collector import active_wall_correction_db  # avoid import cycles
+    from web.labels import backfill_status
 
     try:
         uptime_s = max(0, int(time.time() - psutil.boot_time()))
@@ -624,6 +625,7 @@ def device_health() -> dict[str, Any]:
         },
         "cpu_temp_c": _read_cpu_temp_c(),
         "calibration_offset_db": float(config.DISPLAY_DB_OFFSET),
+        "wall_correction_db": active_wall_correction_db(),
         "backfill": {
             "running": bool(backfill.get("running")),
             "done": int(backfill.get("done") or 0),

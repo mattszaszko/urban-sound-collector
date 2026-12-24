@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from core.site import save_site
+
 try:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -33,6 +35,7 @@ EXPECTED_KEYS = {
     "disk",
     "cpu_temp_c",
     "calibration_offset_db",
+    "wall_correction_db",
     "backfill",
 }
 
@@ -120,6 +123,7 @@ class HealthEndpointTests(unittest.TestCase):
         self.assertEqual(body["site_label"], "Site A")
         self.assertEqual(body["public_url"], "https://sensor-01.blissplot.com")
         self.assertEqual(body["calibration_offset_db"], -5.4)
+        self.assertIsNone(body["wall_correction_db"])
         self.assertEqual(
             body["recording"],
             {"running": False, "name": None, "started_at": None, "last_write_age_s": None},
@@ -176,6 +180,40 @@ class HealthEndpointTests(unittest.TestCase):
         self.assertIsNone(body["points"][1]["group"])
         self.assertEqual(body["points"][0]["dba"], 44.6)  # with the calibration offset
         self.assertEqual(set(body["points"][0]), {"t", "dba", "label", "group"})
+
+    def test_facade_recordings_get_the_wall_correction(self) -> None:
+        from web import config
+
+        now = datetime.now(timezone.utc)
+        path = self.rec_dir / "rec.jsonl"
+        with path.open("w", encoding="utf-8") as f:
+            for age in range(3600, 0, -1):
+                t = (now - timedelta(seconds=age)).isoformat()
+                f.write(json.dumps({"created_at": t, "dBA_spl": 60.0}) + "\n")
+
+        def levels() -> tuple:
+            def get(url: str, token: str) -> dict:
+                headers = {"Authorization": f"Bearer {token}"}
+                return TestClient(self.webapp.app).get(url, headers=headers).json()
+
+            return (
+                get("/api/live", TOKEN)["points"][-1]["dba"],
+                get("/api/summary", "public-token")["points"][-1]["dba"],
+                get("/api/health", TOKEN)["wall_correction_db"],
+            )
+
+        site = {"address_id": "adr-ae1bdc77a318add4403d0447ab1b901c", "address_label": "Lijnmarkt 20, Utrecht",
+                "lat": 52.0915, "lon": 5.1182, "side": "south-west", "floor": 2}
+        with (
+            mock.patch("web.collector._active_output_path", return_value=path),
+            mock.patch("web.routes.health._active_output_path", return_value=path),
+            mock.patch.object(config, "SUMMARY_TOKEN", "public-token"),
+        ):
+            self.assertEqual(levels(), (54.6, 55, None))  # no site: calibration only
+            save_site(path, {**site, "mounting": "facade"})  # also while recording
+            self.assertEqual(levels(), (51.6, 52, -3.0))
+            save_site(path, {**site, "mounting": "free_field"})
+            self.assertEqual(levels(), (54.6, 55, 0.0))
 
     def test_summary_has_its_own_token(self) -> None:
         from web import config

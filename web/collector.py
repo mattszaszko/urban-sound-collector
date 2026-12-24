@@ -32,6 +32,7 @@ from core.report.votes import (
     load_label_map,
     vote_label_for_event,
 )
+from core.site import load_site, mounting_correction_db
 from web import config
 
 logger = logging.getLogger("noiserisk.web")
@@ -261,6 +262,14 @@ def _status_series(*, window_s: int = 120) -> dict:
 LIVE_WINDOW_S = 120
 
 
+def active_wall_correction_db() -> float | None:
+    """Wall correction of the running recording, as in its report: −3 dB on the façade, 0 when
+    free-standing. None without a recording or when its mounting isn't filled in."""
+    path = _active_output_path()
+    site = load_site(path) if path is not None else None
+    return mounting_correction_db(site) if site and site.get("mounting") else None
+
+
 def live_series() -> dict:
     """Last two minutes for the sensor live view (``GET /api/live``).
 
@@ -281,6 +290,7 @@ def live_series() -> dict:
     out["recording"] = True
     label_map = load_label_map()
     themes = load_display_theme_map()
+    wall = active_wall_correction_db() or 0.0
     # ~0.975 s/chunk, slightly over-fetched as in _status_series.
     for event in _tail_jsonl_events(path, max_lines=int(LIVE_WINDOW_S / 0.9) + 20):
         if not isinstance(event, dict):
@@ -296,7 +306,7 @@ def live_series() -> dict:
         out["points"].append(
             {
                 "t": event["created_at"],
-                "dba": slim["dba"],
+                "dba": round(slim["dba"] + wall, 1),
                 "label": label,
                 "group": None if group == MACRO_UNCLASSIFIED else group,
             }
