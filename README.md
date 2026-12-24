@@ -584,6 +584,7 @@ sudo bash ~/urban-sound-collector/web/setup-shutdown-sudoers.sh
 | `PUBLIC_URL` | *(empty)* | This Pi's public URL (set per Pi) |
 | `ALSA_DEVICE` | `plughw:CARD=sndrpigooglevoi,DEV=0` | Default ALSA device in UI |
 | `HEALTH_TOKEN` | *(empty)* | Bearer token for `GET /api/health` (device status for the all-devices overview); empty = endpoint off (404). Unique per Pi |
+| `SUMMARY_TOKEN` | *(empty)* | Bearer token for `GET /api/summary` (15-minute averages on the public page); empty = this Pi is not public (404) |
 
 The `.env` file is gitignored — never commit it. Copy `.env.example` on each Pi.
 
@@ -601,6 +602,21 @@ IP lockout as the login form (then 429).
 ```bash
 curl -H "Authorization: Bearer $HEALTH_TOKEN" https://sensor-01.blissplot.com/api/health
 ```
+
+### Live levels (`GET /api/live`)
+
+The last two minutes of the running recording for the sensor live view at `dashboard.blissplot.com`,
+with the same token and lockout as `/api/health`. Per reading only `t`, `dba` (with the calibration
+offset), `label` and `group`. Labels pass the same filter as the reports, so hidden and unsure labels
+are `null`. No audio, file name or place.
+
+### Public summary (`GET /api/summary`)
+
+For the public page `blissplot.com/live`. Off (404) until `SUMMARY_TOKEN` is set in `.env`: fill it in only
+when the resident agrees, with another value than `HEALTH_TOKEN` (it opens nothing else). It gives, per
+5 minutes over the last 6 hours, the average level of the 15 minutes before in whole dB and the sound group
+heard most (`core/public_summary.py`). The last 15 minutes are never included. The first call after a
+restart reads up to 6 hours of the recording; later calls only read what is new.
 
 ---
 

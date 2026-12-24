@@ -1,4 +1,4 @@
-"""Token-protected device status for the all-devices overview (dashboard.blissplot.com)."""
+"""Token-protected device status and live levels for the all-devices page (dashboard.blissplot.com)."""
 
 
 from __future__ import annotations
@@ -6,18 +6,22 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from core.public_summary import PublicSummary
 from web import config
 from web.auth import LOGIN_THROTTLE, client_ip
+from web.collector import _active_output_path, live_series
 from web.system_health import device_health
 
 logger = logging.getLogger("noiserisk.web")
 router = APIRouter()
 
 _NO_STORE = {"Cache-Control": "no-store"}
+_PUBLIC_SUMMARY = PublicSummary()
 
 
 def _token_matches(given: str, expected: str) -> bool:
@@ -36,13 +40,11 @@ def _bearer_token(request: Request) -> str:
     return token.strip()
 
 
-@router.get("/api/health")
-def get_health(request: Request):
-    """Read-only status, authorised by ``Authorization: Bearer <HEALTH_TOKEN>``.
+def _token_error(request: Request, expected: str) -> JSONResponse | None:
+    """None when the request carries ``Authorization: Bearer <expected>``.
 
     No token configured: 404 (the endpoint does not exist). Wrong or missing
     token: 401, counted in the same IP lockout as the login form."""
-    expected = config.HEALTH_TOKEN
     if not expected:
         return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
     ip = client_ip(request)
@@ -56,10 +58,35 @@ def get_health(request: Request):
     token = _bearer_token(request)
     if not token or not _token_matches(token, expected):
         LOGIN_THROTTLE.record_failure(ip)
-        logger.warning("Rejected /api/health request from %s", ip)
+        logger.warning("Rejected %s request from %s", request.url.path, ip)
         return JSONResponse(
             {"ok": False, "error": "unauthorized"},
             status_code=401,
             headers={"WWW-Authenticate": "Bearer", **_NO_STORE},
         )
-    return JSONResponse(device_health(), headers=_NO_STORE)
+    return None
+
+
+@router.get("/api/health")
+def get_health(request: Request):
+    """Read-only device status."""
+    return _token_error(request, config.HEALTH_TOKEN) or JSONResponse(device_health(), headers=_NO_STORE)
+
+
+@router.get("/api/live")
+def get_live(request: Request):
+    """The last two minutes of the running recording: time, level and sound label only."""
+    return _token_error(request, config.HEALTH_TOKEN) or JSONResponse(live_series(), headers=_NO_STORE)
+
+
+@router.get("/api/summary")
+def get_summary(request: Request):
+    """15-minute averages for the public page, at least 15 minutes old. Its own token
+    (``SUMMARY_TOKEN``), which opens nothing else; without it this Pi isn't public."""
+    denied = _token_error(request, config.SUMMARY_TOKEN)
+    if denied:
+        return denied
+    body = _PUBLIC_SUMMARY.summary(
+        _active_output_path(), offset_db=float(config.DISPLAY_DB_OFFSET), now=time.time()
+    )
+    return JSONResponse(body, headers=_NO_STORE)

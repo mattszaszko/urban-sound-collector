@@ -53,10 +53,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>blissplot</title>
-<link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
-<link rel="icon" type="image/png" sizes="32x32" href="/static/brand/favicon-32.png">
-<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<title>{{ sensor_name }} · {{ page_titles[active_page] }}</title>
+<link rel="icon" type="image/svg+xml" href="/static/brand/sensor-icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/brand/sensor-icon-32.png">
+<link rel="apple-touch-icon" href="/static/brand/sensor-icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pacifico&text=blissplot.&display=swap">
@@ -74,7 +74,7 @@
 })();
 </script>
 </head>
-<body class="app-body" data-active-page="{{ active_page|default('record') }}" data-nav-active="{{ nav_active|default('record') }}">
+<body class="app-body" data-sensor-name="{{ sensor_name }}" data-page-titles="{{ page_titles|tojson|forceescape }}" data-active-page="{{ active_page|default('record') }}" data-nav-active="{{ nav_active|default('record') }}">
 {% set page = active_page|default('record') %}
 {% set nav = nav_active|default('record') %}
 <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>

@@ -70,6 +70,8 @@ SITE_LABEL = os.environ.get("SITE_LABEL", "").strip()
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip()
 # Bearer token for GET /api/health (all-devices overview); empty = endpoint off (404).
 HEALTH_TOKEN = os.environ.get("HEALTH_TOKEN", "").strip()
+# Bearer token for GET /api/summary (public 15-minute summary); empty = not public (404).
+SUMMARY_TOKEN = os.environ.get("SUMMARY_TOKEN", "").strip()
 SITE_TIMEZONE = os.environ.get("SITE_TIMEZONE", DEFAULT_SITE_TIMEZONE).strip() or DEFAULT_SITE_TIMEZONE
 
 
