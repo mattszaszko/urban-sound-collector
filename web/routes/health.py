@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from core.public_summary import PublicSummary
 from web import config
 from web.auth import LOGIN_THROTTLE, client_ip
-from web.collector import _active_output_path, live_series
+from web.collector import _active_output_path, active_wall_correction_db, live_series
 from web.system_health import device_health
 
 logger = logging.getLogger("noiserisk.web")
@@ -86,7 +86,7 @@ def get_summary(request: Request):
     denied = _token_error(request, config.SUMMARY_TOKEN)
     if denied:
         return denied
-    body = _PUBLIC_SUMMARY.summary(
-        _active_output_path(), offset_db=float(config.DISPLAY_DB_OFFSET), now=time.time()
-    )
+    # The same corrections as in the reports: calibration, and the wall when on the façade.
+    offset = float(config.DISPLAY_DB_OFFSET) + (active_wall_correction_db() or 0.0)
+    body = _PUBLIC_SUMMARY.summary(_active_output_path(), offset_db=offset, now=time.time())
     return JSONResponse(body, headers=_NO_STORE)

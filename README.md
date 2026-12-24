@@ -594,8 +594,9 @@ A small read-only status for the later all-devices overview at `dashboard.blissp
 server-side with `Authorization: Bearer <HEALTH_TOKEN>` (no session cookie). It returns
 `device_id`, `site_label`, `public_url`, `version` (git short hash), `uptime_s` (Pi) and `web_uptime_s`,
 `recording` (`running`, `name`, `started_at`, `last_write_age_s` from the JSONL file's mtime), `disk`
-(free/total bytes), `cpu_temp_c`, `calibration_offset_db` (`DISPLAY_DB_OFFSET`) and `backfill`
-(startup cache backfill `running`/`done`/`total`). It never reads a recording.
+(free/total bytes), `cpu_temp_c`, `calibration_offset_db` (`DISPLAY_DB_OFFSET`),
+`wall_correction_db` (−3 on the façade, 0 free-standing, `null` without a recording or when its mounting
+isn't filled in) and `backfill` (startup cache backfill `running`/`done`/`total`). It never reads a recording.
 No `HEALTH_TOKEN` → 404; a missing or wrong token → 401 and counts towards the same 15-minute
 IP lockout as the login form (then 429).
 
@@ -607,14 +608,14 @@ curl -H "Authorization: Bearer $HEALTH_TOKEN" https://sensor-01.blissplot.com/ap
 
 The last two minutes of the running recording for the sensor live view at `dashboard.blissplot.com`,
 with the same token and lockout as `/api/health`. Per reading only `t`, `dba` (with the calibration
-offset), `label` and `group`. Labels pass the same filter as the reports, so hidden and unsure labels
+offset and the wall correction, as in the report), `label` and `group`. Labels pass the same filter as the reports, so hidden and unsure labels
 are `null`. No audio, file name or place.
 
 ### Public summary (`GET /api/summary`)
 
 For the public page `blissplot.com/live`. Off (404) until `SUMMARY_TOKEN` is set in `.env`: fill it in only
 when the resident agrees, with another value than `HEALTH_TOKEN` (it opens nothing else). It gives, per
-5 minutes over the last 6 hours, the average level of the 15 minutes before in whole dB and the sound group
+5 minutes over the last 6 hours, the average level of the 15 minutes before in whole dB (same corrections) and the sound group
 heard most (`core/public_summary.py`). The last 15 minutes are never included. The first call after a
 restart reads up to 6 hours of the recording; later calls only read what is new.
 
