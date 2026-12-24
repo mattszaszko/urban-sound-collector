@@ -226,6 +226,32 @@ class WebApiTests(unittest.TestCase):
         for asset in sorted(assets):
             self.assertEqual(c.get(asset).status_code, 200, asset)
 
+    def test_tab_title_starts_with_the_sensor_name(self) -> None:
+        from web import config
+
+        url = "https://sensor-01.blissplot.com"
+        with mock.patch.object(config, "PUBLIC_URL", url), mock.patch.dict(os.environ, {"PUBLIC_URL": url}):
+            c = self._client("admin")
+            for page, title in {
+                "/data": "Data",
+                "/settings/ml": "ML Settings",
+                f"/analyze/{self.name}": "Inspect",
+                "/help/dasm-bake": "How DASM prompts work",
+            }.items():
+                text = c.get(page).text
+                self.assertIn(f"<title>Sensor 01 · {title}</title>", text)
+                self.assertIn("/static/brand/sensor-icon.svg", text)
+            login = TestClient(self.webapp.app).get("/login").text
+            self.assertIn("<title>Sensor 01 · Sign in</title>", login)
+
+    def test_sensor_name(self) -> None:
+        from core.host_identity import sensor_name
+
+        self.assertEqual(sensor_name("https://sensor-12.blissplot.com/"), "Sensor 12")
+        self.assertEqual(sensor_name("", "raspberrypi"), "raspberrypi")
+        self.assertEqual(sensor_name("http://192.168.1.5:8080", "pi-b"), "pi-b")
+        self.assertEqual(sensor_name("http://localhost:8080"), "Sensor")
+
     # ── delete ───────────────────────────────────────────────────────
     def test_admin_delete_removes_caches(self) -> None:
         c = self._client("admin")

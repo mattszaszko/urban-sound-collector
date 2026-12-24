@@ -25,6 +25,13 @@ from core.loudness import DEFAULT_CALIB_OFFSET
 from core.recording_overview import (
     slim_event_point,
 )
+from core.report.macros import label_to_macro
+from core.report.votes import (
+    MACRO_UNCLASSIFIED,
+    load_display_theme_map,
+    load_label_map,
+    vote_label_for_event,
+)
 from web import config
 
 logger = logging.getLogger("noiserisk.web")
@@ -249,6 +256,52 @@ def _status_series(*, window_s: int = 120) -> dict:
         "display_db_offset": float(config.DISPLAY_DB_OFFSET),
         "points": points,
     }
+
+
+LIVE_WINDOW_S = 120
+
+
+def live_series() -> dict:
+    """Last two minutes for the sensor live view (``GET /api/live``).
+
+    Only time, level, label and sound group. Labels pass the same filter as the
+    reports (confidence, hidden labels); a filtered label is ``None``. Blocking:
+    call from a sync route (thread pool)."""
+    now = datetime.now(timezone.utc)
+    out: dict = {
+        "ok": True,
+        "time": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "recording": False,
+        "window_s": LIVE_WINDOW_S,
+        "points": [],
+    }
+    path = _active_output_path()
+    if path is None:
+        return out
+    out["recording"] = True
+    label_map = load_label_map()
+    themes = load_display_theme_map()
+    # ~0.975 s/chunk, slightly over-fetched as in _status_series.
+    for event in _tail_jsonl_events(path, max_lines=int(LIVE_WINDOW_S / 0.9) + 20):
+        if not isinstance(event, dict):
+            continue
+        dt = _parse_event_time(event.get("created_at"))
+        if dt is None or dt.timestamp() < now.timestamp() - LIVE_WINDOW_S:
+            continue
+        slim = _slim_series_point(event, calib_offset=float(DEFAULT_CALIB_OFFSET))
+        if slim is None or slim.get("dba") is None:
+            continue
+        label = vote_label_for_event(event, label_map=label_map, theme_by_label=themes)
+        group = label_to_macro(label, label_map=label_map, theme_by_label=themes)
+        out["points"].append(
+            {
+                "t": event["created_at"],
+                "dba": slim["dba"],
+                "label": label,
+                "group": None if group == MACRO_UNCLASSIFIED else group,
+            }
+        )
+    return out
 
 
 def _stop_collector() -> bool:

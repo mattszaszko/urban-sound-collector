@@ -96,6 +96,9 @@ function showPage(name, { push = false } = {}) {
   const crumb = document.getElementById('topbar-path');
   if (crumb) crumb.textContent = PAGE_CRUMBS[page] || page;
 
+  const titles = JSON.parse(document.body.dataset.pageTitles || '{}');
+  document.title = `${document.body.dataset.sensorName} · ${titles[page] || page}`;
+
   if (push && PAGE_PATHS[page]) {
     history.pushState({ page }, '', PAGE_PATHS[page]);
   }

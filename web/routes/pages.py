@@ -14,7 +14,7 @@ from fastapi.responses import (
 )
 from jinja2 import Environment, FileSystemLoader
 
-from core.host_identity import hostname
+from core.host_identity import hostname, sensor_name
 from core.yamnet_preprocess import DEFAULT_GATE_SENSITIVITY_DB
 from web import config
 from web.auth import (  # noqa: E402  (after env setup)
@@ -89,6 +89,24 @@ _SETTINGS_PAGES = {
     "settings-labels",
 }
 
+# After the sensor's name in the browser tab.
+_PAGE_TITLES = {
+    "record": "Record",
+    "data": "Data",
+    "analyze": "Inspect",
+    "report": "Report",
+    "settings-system": "System Health",
+    "settings-recording": "Recording Options",
+    "settings-ml": "ML Settings",
+    "settings-data": "Data settings",
+    "settings-labels": "Sound labels",
+}
+
+
+def _sensor_name() -> str:
+    return sensor_name(config.PUBLIC_URL, config.DEFAULT_DEVICE_ID)
+
+
 _LEGACY_TAB_PATHS = {
     "record": "/record",
     "run": "/record",
@@ -148,6 +166,8 @@ def _index_context(
         audio_format=config.AUDIO_FORMAT,
         device_id=config.DEFAULT_DEVICE_ID,
         pi_hostname=hostname(),
+        sensor_name=_sensor_name(),
+        page_titles=_PAGE_TITLES,
         site_label=config.SITE_LABEL,
         public_url=config.PUBLIC_URL,
         site_timezone=config.SITE_TIMEZONE,
@@ -261,7 +281,7 @@ async def help_dasm_bake(request: Request):
     """Step-by-step explainer: PC bake → git → Pi pull for DASM embeddings."""
     if not is_authenticated(request):
         return RedirectResponse("/login", status_code=303)
-    return _render("help_dasm_bake.html")
+    return _render("help_dasm_bake.html", sensor_name=_sensor_name())
 
 
 @router.get("/analyze/{filename}", response_class=HTMLResponse)

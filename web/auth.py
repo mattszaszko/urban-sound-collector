@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import ipaddress
 import os
 import threading
@@ -14,6 +15,8 @@ from typing import Literal
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+from core.host_identity import sensor_name
 
 SESSION_COOKIE = "usc_session"
 SESSION_MAX_AGE = 60 * 60 * 24 * 7  # 7 days
@@ -140,10 +143,10 @@ LOGIN_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>blissplot — Login</title>
-<link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
-<link rel="icon" type="image/png" sizes="32x32" href="/static/brand/favicon-32.png">
-<link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+<title>{sensor_name} · Sign in</title>
+<link rel="icon" type="image/svg+xml" href="/static/brand/sensor-icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/brand/sensor-icon-32.png">
+<link rel="apple-touch-icon" href="/static/brand/sensor-icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pacifico&text=blissplot.&display=swap">
@@ -221,6 +224,7 @@ def login_page(
     return HTMLResponse(
         LOGIN_HTML.format(
             error=err_html,
+            sensor_name=html.escape(sensor_name(os.environ.get("PUBLIC_URL", ""))),
             admin_checked="checked" if selected == "admin" else "",
             viewer_checked="checked" if selected == "viewer" else "",
         ),

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
 import warnings
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -124,6 +126,72 @@ class HealthEndpointTests(unittest.TestCase):
         )
         self.assertGreater(body["disk"]["total_bytes"], 0)
         self.assertEqual(set(body["backfill"]), {"running", "done", "total"})
+
+    def _live(self, token: str = TOKEN):
+        return TestClient(self.webapp.app).get(
+            "/api/live", headers={"Authorization": f"Bearer {token}"}
+        )
+
+    def test_live_needs_the_same_token(self) -> None:
+        from web import config
+
+        self.assertEqual(self._live("wrong").status_code, 401)
+        with mock.patch.object(config, "HEALTH_TOKEN", ""):
+            self.assertEqual(self._live().status_code, 404)
+
+    def test_live_without_a_recording(self) -> None:
+        r = self._live()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers.get("cache-control"), "no-store")
+        body = r.json()
+        self.assertFalse(body["recording"])
+        self.assertEqual(body["points"], [])
+
+    def test_live_has_only_time_level_and_filtered_labels(self) -> None:
+        now = datetime.now(timezone.utc)
+
+        def event(age_s: int, label: str, conf: float = 0.9) -> dict:
+            return {
+                "created_at": (now - timedelta(seconds=age_s)).isoformat(),
+                "dBA_spl": 50.0,
+                "top_label": label,
+                "top_confidence": conf,
+                "device_id": "secret-host",
+            }
+
+        rows = [
+            event(300, "Vehicle"),  # outside the window
+            event(4, "Vehicle"),
+            event(3, "Vehicle", 0.05),  # too unsure
+            event(2, "Toilet flush"),  # hidden in reports
+            event(1, "gated", 0.0),
+        ]
+        path = self.rec_dir / "rec.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        with mock.patch("web.collector._active_output_path", return_value=path):
+            body = self._live().json()
+        self.assertTrue(body["recording"])
+        self.assertEqual([p["label"] for p in body["points"]], ["Vehicle", None, None, None])
+        self.assertEqual(body["points"][0]["group"], "Traffic & Transit")
+        self.assertIsNone(body["points"][1]["group"])
+        self.assertEqual(body["points"][0]["dba"], 44.6)  # with the calibration offset
+        self.assertEqual(set(body["points"][0]), {"t", "dba", "label", "group"})
+
+    def test_summary_has_its_own_token(self) -> None:
+        from web import config
+
+        def get(path: str, token: str):
+            return TestClient(self.webapp.app).get(path, headers={"Authorization": f"Bearer {token}"})
+
+        with mock.patch.object(config, "SUMMARY_TOKEN", ""):
+            self.assertEqual(get("/api/summary", TOKEN).status_code, 404)
+        with mock.patch.object(config, "SUMMARY_TOKEN", "public-token"):
+            r = get("/api/summary", "public-token")
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(set(r.json()), {"ok", "recording", "window_s", "delay_s", "points"})
+            self.assertEqual(get("/api/summary", TOKEN).status_code, 401)
+            self.assertEqual(get("/api/live", "public-token").status_code, 401)
+            self.assertEqual(get("/api/health", "public-token").status_code, 401)
 
     def test_running_recording_uses_file_mtime(self) -> None:
         path = self.rec_dir / "rec.jsonl"
