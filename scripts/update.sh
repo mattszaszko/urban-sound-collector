@@ -80,6 +80,12 @@ for req in web/requirements-web.txt requirements.txt; do
   fi
 done
 
+# The WiFi setup page runs from its own root-owned copy, so a pull alone doesn't change it.
+if [[ -f /usr/local/lib/blissplot-wifi/installed ]] && grep -qE '^(wifi_setup/|scripts/install_wifi_setup\.sh$)' <<<"$CHANGED"; then
+  say "The WiFi setup page changed"
+  echo "Refresh it when you have the Pi at hand: sudo $REPO/scripts/install_wifi_setup.sh"
+fi
+
 say "Restarting the web UI ($SERVICE)"
 sudo systemctl restart "$SERVICE"
 

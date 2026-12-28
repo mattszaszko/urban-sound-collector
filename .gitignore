@@ -5,6 +5,7 @@ __pycache__/
 .venv/
 venv/
 .env
+wifi-guides/
 
 # Per-device settings edited in the web UI (seeded from config/; see core/user_config.py)
 config/local/
