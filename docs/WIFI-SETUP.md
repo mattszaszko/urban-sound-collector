@@ -65,4 +65,7 @@ This removes customer networks. It keeps the networks that were saved at the fir
 - Comitup is GPL-2.0-or-later. When you hand a sensor to someone for keeps, include its licence and a way to get
   its source. The setup page is a separate program.
 
+- The page runs as the system user `blissplot-wifi`, without root rights. The installer checks that this user can
+  reach Comitup. If it can't, the page shows "Searching for networks didn't work".
+
 Problems: `sudo journalctl -u comitup -u comitup-web -n 100` and `/var/log/comitup.log`.
