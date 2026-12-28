@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <title>blissplot</title>
+  <g transform="translate(4 4)"><rect width="44" height="44" rx="12" fill="#E7E5EC"/><circle cx="15" cy="19" r="3.2" fill="#9C98A8"/><circle cx="29" cy="19" r="3.2" fill="#9C98A8"/><path d="M14 30h16" stroke="#9C98A8" stroke-width="3.6" stroke-linecap="round"/></g>
+  <g transform="translate(52 4)"><rect width="44" height="44" rx="12" fill="#5CCB9F"/><path d="M10.5 21l4.5-5 4.5 5M24.5 21l4.5-5 4.5 5" fill="none" stroke="#2A2A33" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M14.5 28.5q7.5 7.5 15 0" fill="none" stroke="#2A2A33" stroke-width="3.4" stroke-linecap="round"/></g>
+  <g transform="translate(4 52)"><rect width="44" height="44" rx="12" fill="#E7E5EC"/><circle cx="15" cy="19" r="3.2" fill="#9C98A8"/><circle cx="29" cy="19" r="3.2" fill="#9C98A8"/><path d="M14 30h16" stroke="#9C98A8" stroke-width="3.6" stroke-linecap="round"/></g>
+  <g transform="translate(52 52)"><rect width="44" height="44" rx="12" fill="#E7E5EC"/><circle cx="15" cy="19" r="3.2" fill="#9C98A8"/><circle cx="29" cy="19" r="3.2" fill="#9C98A8"/><path d="M14 30h16" stroke="#9C98A8" stroke-width="3.6" stroke-linecap="round"/></g>
+</svg>
