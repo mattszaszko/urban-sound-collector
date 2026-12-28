@@ -14,6 +14,9 @@ LIB=/usr/local/lib/blissplot-wifi
 ETC=/etc/blissplot-wifi
 CONF=/etc/comitup.conf
 DROPIN=/etc/systemd/system/comitup-web.service.d/blissplot.conf
+# A fixed user, not systemd's DynamicUser: on Raspberry Pi OS (Trixie) D-Bus drops the
+# connection of a dynamic user, so the page could not reach Comitup.
+SVC_USER=blissplot-wifi
 MODE=install NAME="" PASSWORD=""
 
 say() { printf '\n== %s\n' "$*"; }
@@ -41,6 +44,13 @@ saved_networks() {
   done < <(nmcli -t -f UUID,TYPE connection show)
 }
 
+# The same call the page makes, as the same user.
+page_reaches_comitup() {
+  systemd-run --wait --pipe -q -p User="$SVC_USER" -p CapabilityBoundingSet=CAP_NET_BIND_SERVICE \
+    -p NoNewPrivileges=yes busctl --system call com.github.davesteele.comitup \
+    /com/github/davesteele/comitup com.github.davesteele.comitup get_info
+}
+
 if [[ "$MODE" == uninstall ]]; then
   say "Removing the WiFi setup page"
   rm -f "$DROPIN"
@@ -48,6 +58,7 @@ if [[ "$MODE" == uninstall ]]; then
   if dpkg -s comitup >/dev/null 2>&1; then apt-get purge -y comitup; fi
   rm -rf "$LIB" "$ETC"
   rm -f "$CONF"
+  if id "$SVC_USER" >/dev/null 2>&1; then userdel "$SVC_USER"; fi
   systemctl daemon-reload
   while IFS=: read -r uuid type; do
     if [[ "$type" == 802-11-wireless && "$(nmcli -e no -g 802-11-wireless.mode connection show uuid "$uuid")" == ap ]]; then
@@ -106,6 +117,9 @@ fi
 
 say "Installing the setup page"
 install -d -m 755 "$LIB" "$ETC"
+if ! id "$SVC_USER" >/dev/null 2>&1; then
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
+fi
 rm -rf "$LIB/wifi_setup"
 cp -r "$REPO/wifi_setup" "$LIB/wifi_setup"
 find "$LIB/wifi_setup" -name __pycache__ -prune -exec rm -rf {} +
@@ -145,7 +159,8 @@ ExecStart=
 ExecStart=/usr/bin/python3 -m wifi_setup.server
 WorkingDirectory=$LIB
 Environment=PYTHONDONTWRITEBYTECODE=1
-DynamicUser=yes
+User=$SVC_USER
+Group=$SVC_USER
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 RuntimeDirectory=blissplot-wifi
@@ -160,7 +175,9 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-con
 touch "$LIB/installed"
 systemctl daemon-reload
 systemctl enable comitup
-systemctl restart comitup
+systemctl stop comitup-web comitup
+rm -rf /run/blissplot-wifi /run/private/blissplot-wifi   # left by the first version's dynamic user
+systemctl start comitup
 
 say "Waiting for WiFi"
 online=0
@@ -177,6 +194,15 @@ if (( online )); then
 else
   echo "Not on WiFi yet. Look for the network $NAME, or run: sudo journalctl -u comitup -n 50" >&2
 fi
+
+say "Checking that the setup page can reach Comitup"
+reachable=0
+for _ in 1 2 3; do
+  if page_reaches_comitup >/dev/null; then reachable=1; break; fi
+  sleep 3
+done
+(( reachable )) || die "The setup page can't reach Comitup, so customers could not connect. Don't use this sensor yet."
+echo "OK"
 
 say "Put this on the sensor"
 echo "Setup network: $NAME"
