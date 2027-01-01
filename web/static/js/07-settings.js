@@ -10,22 +10,36 @@ const shutdownLoader = document.getElementById('shutdown-loader');
 const shutdownSafe = document.getElementById('shutdown-safe');
 const shutdownHost = document.getElementById('shutdown-host');
 
+// The "switched off" page (?shutdown=1, see probePi) opens the sensor again when it is back. Drop the
+// marker then, or a later WiFi problem would also say "switched off" in this tab.
+{
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('shutdown')) {
+    url.searchParams.delete('shutdown');
+    window.history.replaceState(window.history.state, '', url);
+  }
+}
+
 let shutdownProbeTimer = null;
 let shutdownFinished = false;
 
-async function probePiReachable() {
+/* Is the Pi still there? 'up', 'gone', or 'offline-page' when it is gone and this address has
+ * blissplot's own offline page (the sensor-page Worker in noiserisk-map, which marks its answers).
+ * Through the Cloudflare tunnel there is always an answer: 52x/530 means Cloudflare can't reach the
+ * Pi; 502-504 that only the web page has stopped, so the Pi is still shutting down. */
+async function probePi() {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 2500);
   try {
-    await fetch('/api/status', {
+    const r = await fetch('/login', {
       credentials: 'same-origin',
       cache: 'no-store',
       signal: ctrl.signal,
     });
-    // Any HTTP response means the Pi web process is still up.
-    return true;
+    if (r.status < 520) return 'up';
+    return r.headers.get('X-Blissplot-Offline-Page') ? 'offline-page' : 'gone';
   } catch {
-    return false;
+    return 'gone';
   } finally {
     clearTimeout(timer);
   }
@@ -41,7 +55,6 @@ function clearShutdownWatchers() {
 function markShutdownSafe() {
   if (shutdownFinished) return;
   shutdownFinished = true;
-  clearShutdownWatchers();
   shutdownTitle.textContent = 'Pi is offline';
   shutdownMessage.textContent =
     'This page can no longer reach the Pi — power off has completed.';
@@ -75,14 +88,19 @@ function showShutdownOverlay(data) {
   shutdownTitle.textContent = 'Shutting down…';
   shutdownOverlay.setAttribute('aria-busy', 'true');
 
+  let probing = false;
   const poll = async () => {
-    if (shutdownFinished) return;
-    const up = await probePiReachable();
-    if (shutdownFinished) return;
-    if (up) {
+    if (probing) return;
+    probing = true;
+    const state = await probePi();
+    probing = false;
+    if (!shutdownProbeTimer) return;
+    const timeUp = Date.now() - startedAt >= giveUpMs;
+    if (state === 'up') {
       failStreak = 0;
-      if (Date.now() - startedAt >= giveUpMs) {
+      if (timeUp) {
         clearShutdownWatchers();
+        if (shutdownFinished) return;
         shutdownTitle.textContent = 'Still reachable';
         shutdownMessage.textContent =
           'The Pi is still responding. Power off may have failed — check sudoers setup, or watch the activity LED before unplugging.';
@@ -93,7 +111,15 @@ function showShutdownOverlay(data) {
       return;
     }
     failStreak += 1;
-    if (failStreak >= FAIL_NEEDED) markShutdownSafe();
+    if (failStreak < FAIL_NEEDED) return;
+    if (state === 'offline-page') {
+      clearShutdownWatchers();
+      window.location.replace('/data?shutdown=1');
+      return;
+    }
+    // Keep asking for a while: the offline page can come after a few requests without an answer.
+    markShutdownSafe();
+    if (timeUp) clearShutdownWatchers();
   };
 
   // First probe after a short delay so the shutdown response is not raced.
