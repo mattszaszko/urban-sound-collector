@@ -8,7 +8,6 @@ from typing import Any, Iterator
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import (
-    FileResponse,
     HTMLResponse,
     JSONResponse,
     RedirectResponse,
@@ -28,6 +27,7 @@ from web.auth import (  # noqa: E402  (after env setup)
     is_authenticated,
     verify_login,
 )
+from web.file_response import SnapshotFileResponse
 from web.guards import _forbid_viewer_redirect, _require_admin_json
 from web.recordings import (
     _build_report_ndjson,
@@ -73,12 +73,12 @@ async def download_recording(filename: str, request: Request):
         force_download = _query_flag(request, "download", default=False)
         # Omit filename= so browsers can stream/play inline (Range seeks work).
         if force_download:
-            return FileResponse(
+            return SnapshotFileResponse(
                 path,
                 filename=path.name,
                 media_type=media,
             )
-        return FileResponse(path, media_type=media)
+        return SnapshotFileResponse(path, media_type=media)
 
     include_spectrum = _query_flag(request, "spectrum", default=True)
     include_yamnet_preprocess = _query_flag(
@@ -90,9 +90,9 @@ async def download_recording(filename: str, request: Request):
         include_yamnet_preprocess=include_yamnet_preprocess,
     )
 
-    # Full export: stream the original file unchanged.
+    # Full export: the original file, up to its size when the download started.
     if include_spectrum and include_yamnet_preprocess:
-        return FileResponse(
+        return SnapshotFileResponse(
             path,
             filename=download_name,
             media_type="application/octet-stream",

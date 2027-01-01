@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -131,6 +132,53 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(car["category"], "ignore")
         bad = c.put("/api/labels", json={"labels": {"Car": {"category": "Nope"}}})
         self.assertEqual(bad.status_code, 400)
+
+    # ── downloads ──
+    def _download_while_growing(self, name: str, headers: list[tuple[bytes, bytes]]):
+        """Download ``name`` while data is appended right after the headers go out."""
+        from starlette.requests import Request
+
+        from web.routes import recordings as routes
+
+        path = self.rec_dir / name
+        scope = {"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": headers}
+        sent: list[dict] = []
+
+        async def receive() -> dict:
+            return {"type": "http.request"}
+
+        async def send(message: dict) -> None:
+            sent.append(message)
+            if message["type"] == "http.response.start":
+                with path.open("ab") as f:
+                    f.write(b"x" * 200_000)
+
+        async def run() -> None:
+            with mock.patch.object(routes, "is_authenticated", return_value=True):
+                response = await routes.download_recording(name, Request(scope))
+            await response(scope, receive, send)
+
+        asyncio.run(run())
+        bodies = sent[1:]
+        self.assertEqual([m["more_body"] for m in bodies], [True] * (len(bodies) - 1) + [False])
+        return sent[0]["status"], dict(sent[0]["headers"]), b"".join(m["body"] for m in bodies)
+
+    def test_download_of_growing_recording_matches_content_length(self) -> None:
+        (self.rec_dir / "rec.wav").write_bytes(b"w" * 100_000)
+        cases = [
+            (self.name, [], 200, 0),
+            ("rec.wav", [], 200, 0),
+            (self.name, [(b"range", b"bytes=10-")], 206, 10),
+            # Resuming after the file grew: stale If-Range restarts the full download.
+            (self.name, [(b"range", b"bytes=10-"), (b"if-range", b'"old"')], 200, 0),
+        ]
+        for name, headers, status, start in cases:
+            with self.subTest(name=name, headers=headers):
+                before = (self.rec_dir / name).read_bytes()
+                got_status, got_headers, body = self._download_while_growing(name, headers)
+                self.assertEqual(got_status, status)
+                self.assertEqual(int(got_headers[b"content-length"]), len(body))
+                self.assertTrue(body == before[start:], "body is not the file as it was at the start")
 
     # ── report streaming ─────────────────────────────────────────────
     def test_report_streams_to_done(self) -> None:
