@@ -7,6 +7,7 @@
 #
 # Works the same over SSH or in Raspberry Pi Connect's browser shell.
 # A running recording is never stopped: recordings are separate processes.
+# If the new version can't be installed or doesn't start, the previous one is put back.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -73,36 +74,74 @@ else
 fi
 
 CHANGED="$(git diff --name-only "$OLD" "$NEW")"
-for req in web/requirements-web.txt requirements.txt; do
-  if [[ "$FORCE_DEPS" -eq 1 ]] || grep -qx "$req" <<<"$CHANGED"; then
-    say "Installing dependencies from $req"
-    "$PIP" install -q -r "$req"
+
+# Install the requirements files that differ between the two versions (all with --deps).
+# Tries every file, and fails if any of them failed.
+install_deps() {
+  local req failed=0
+  for req in web/requirements-web.txt requirements.txt; do
+    if [[ "$FORCE_DEPS" -eq 1 ]] || grep -qx "$req" <<<"$CHANGED"; then
+      say "Installing dependencies from $req"
+      "$PIP" install -q -r "$req" || failed=1
+    fi
+  done
+  return "$failed"
+}
+
+# Restart the web UI and wait up to 60 s for it to answer.
+restart_web() {
+  say "Restarting the web UI ($SERVICE)"
+  sudo systemctl restart "$SERVICE" || return 1
+  printf 'Waiting for it to answer'
+  for _ in $(seq 1 60); do
+    if curl -fs -m 5 -o /dev/null "http://127.0.0.1:${PORT}/login"; then
+      echo " ok."
+      return 0
+    fi
+    printf '.'
+    sleep 1
+  done
+  echo
+  echo "The web UI did not come back within 60 s. Last log lines:" >&2
+  sudo journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
+  return 1
+}
+
+# Put the previous version back after a failed update. Always exits with an error.
+roll_back() {
+  local why="$1" deps_ok=1
+  if [[ "$OLD" == "$NEW" ]]; then
+    echo "$why There is no previous version to go back to: the code did not change." >&2
+    exit 1
   fi
-done
+  say "$why Going back to $(git rev-parse --short "$OLD")"
+  # --keep leaves other local changes alone (and refuses rather than overwrite them).
+  if ! git reset -q --keep "$OLD"; then
+    echo "Could not put the previous code back (see git's message above)." >&2
+    exit 1
+  fi
+  install_deps || deps_ok=0
+  if ! restart_web; then
+    echo "UPDATE FAILED, and the previous version does not start either. This Pi needs a look." >&2
+    exit 1
+  fi
+  echo >&2
+  echo "UPDATE FAILED: $why" >&2
+  echo "The previous version is running again: $(git log -1 --format='%h %s')" >&2
+  if [[ "$deps_ok" -eq 0 ]]; then
+    echo "Its dependencies could not all be reinstalled. Once online, run: $REPO/.venv/bin/pip install -r requirements.txt -r web/requirements-web.txt" >&2
+  fi
+  echo "Fix $(git rev-parse --short "$NEW") on GitHub before updating again." >&2
+  exit 1
+}
+
+install_deps || roll_back "Installing the dependencies failed."
+restart_web || roll_back "The web UI did not start."
 
 # The WiFi setup page runs from its own root-owned copy, so a pull alone doesn't change it.
 if [[ -f /usr/local/lib/blissplot-wifi/installed ]] && grep -qE '^(wifi_setup/|scripts/install_wifi_setup\.sh$)' <<<"$CHANGED"; then
   say "The WiFi setup page changed"
   echo "Refresh it when you have the Pi at hand: sudo $REPO/scripts/install_wifi_setup.sh"
-fi
-
-say "Restarting the web UI ($SERVICE)"
-sudo systemctl restart "$SERVICE"
-
-printf 'Waiting for it to answer'
-for _ in $(seq 1 60); do
-  if curl -fs -o /dev/null "http://127.0.0.1:${PORT}/login"; then
-    echo " ok."
-    break
-  fi
-  printf '.'
-  sleep 1
-done
-if ! curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/login"; then
-  echo
-  echo "The web UI did not come back within 60 s. Last log lines:" >&2
-  sudo journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
-  exit 1
 fi
 
 say "Status"

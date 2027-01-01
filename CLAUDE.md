@@ -40,7 +40,7 @@ python -m ruff check .                           # lint (config in ruff.toml; CI
 
 The web UI runs as systemd unit `urban-sound-web` (uvicorn on :8080), behind a Cloudflare tunnel.
 
-Update a Pi with one command (over SSH or in Raspberry Pi Connect's shell; one Pi is only reachable via Connect):
+Update a Pi with one command (over SSH or in Raspberry Pi Connect's shell; one Pi is only reachable via Connect). If the new version can't install its dependencies or doesn't answer within 60 s, the script puts the previous version back and exits with an error (tests: `tests/test_update_script.py`):
 
 ```bash
 ~/urban-sound-collector/scripts/update.sh      # pull, install changed deps, restart, wait, print status
