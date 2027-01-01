@@ -145,7 +145,9 @@ class WebApiTests(unittest.TestCase):
         sent: list[dict] = []
 
         async def receive() -> dict:
-            return {"type": "http.request"}
+            # The browser stays connected. Newer Starlette keeps asking, so never answer at once.
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
 
         async def send(message: dict) -> None:
             sent.append(message)
